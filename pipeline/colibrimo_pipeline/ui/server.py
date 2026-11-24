@@ -116,11 +116,10 @@ class App:
         return data
 
 
-class Handler(BaseHTTPRequestHandler):
-    server_version = "cpipe-ui"
-    app: App  # set by make_server
+class JsonHandler(BaseHTTPRequestHandler):
+    """JSON helpers shared by this page's server and the phone API (phone.py)."""
 
-    # ---- helpers ----
+    server_version = "cpipe-ui"
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 (stdlib name)
         pass  # keep the console for pipeline output
@@ -153,6 +152,26 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(data, dict):
             raise UserError("Expected a JSON object.")
         return data
+
+    def _discard_body(self) -> None:
+        """Read (and drop) an unread request body before answering an error.
+
+        Otherwise the client is still sending when the reply comes and the
+        connection is reset (on Windows), so the browser never sees the error
+        message. Very large bodies are not drained: the connection is closed.
+        """
+        length = int(self.headers.get("Content-Length") or 0)
+        self.close_connection = True
+        if 0 < length <= MAX_DRAIN_BYTES:
+            while length > 0:
+                chunk = self.rfile.read(min(1 << 20, length))
+                if not chunk:
+                    break
+                length -= len(chunk)
+
+
+class Handler(JsonHandler):
+    app: App  # set by make_server
 
     def _allowed(self) -> bool:
         """Only requests addressed to this computer, from this tool's own page."""
@@ -193,22 +212,6 @@ class Handler(BaseHTTPRequestHandler):
                 self._error("Not found.", HTTPStatus.NOT_FOUND)
 
         self._handle(action)
-
-    def _discard_body(self) -> None:
-        """Read (and drop) an unread request body before answering an error.
-
-        Otherwise the client is still sending when the reply comes and the
-        connection is reset (on Windows), so the browser never sees the error
-        message. Very large bodies are not drained: the connection is closed.
-        """
-        length = int(self.headers.get("Content-Length") or 0)
-        self.close_connection = True
-        if 0 < length <= MAX_DRAIN_BYTES:
-            while length > 0:
-                chunk = self.rfile.read(min(1 << 20, length))
-                if not chunk:
-                    break
-                length -= len(chunk)
 
     def do_PUT(self) -> None:  # noqa: N802
         def action():
@@ -300,15 +303,33 @@ def serve(
     viewer_dir: Path | None,
     port: int = 8765,
     open_browser: bool = True,
+    phone_port: int | None = None,
 ) -> None:
-    """Run the UI until Ctrl+C."""
-    app = App(Runner(data_dir, overrides), viewer_dir, port)
+    """Run the UI until Ctrl+C; with ``phone_port``, also the phone API (D-025)."""
+    runner = Runner(data_dir, overrides)
+    app = App(runner, viewer_dir, port)
     server = make_server(app, port)
     url = f"http://{HOST}:{port}/"
     print(f"cpipe ui: {url} (this computer only). Data: {Path(data_dir).resolve()}")
     print(
         f"Viewer folder: {viewer_dir or 'not configured (--viewer)'}. Ctrl+C to stop."
     )
+    phone_server = None
+    if phone_port is not None:
+        from colibrimo_pipeline.ui.phone import (
+            PhoneApp,
+            lan_address,
+            make_phone_server,
+            pairing_code,
+        )
+
+        code = pairing_code(data_dir)
+        phone_server = make_phone_server(PhoneApp(runner, viewer_dir, code), phone_port)
+        threading.Thread(target=phone_server.serve_forever, daemon=True).start()
+        print(
+            f"Phone app: address {lan_address()}:{phone_port}, pairing code {code} "
+            "(open to this Wi-Fi network while cpipe ui runs)."
+        )
     if open_browser:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     try:
@@ -317,3 +338,6 @@ def serve(
         print("\nStopping.")
     finally:
         server.server_close()
+        if phone_server is not None:
+            phone_server.shutdown()
+            phone_server.server_close()

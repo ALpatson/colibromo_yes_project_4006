@@ -141,6 +141,15 @@ def build_parser() -> argparse.ArgumentParser:
     ui.add_argument(
         "--no-browser", action="store_true", help="Don't open the page automatically."
     )
+    ui.add_argument(
+        "--phone",
+        nargs="?",
+        type=int,
+        const=8766,
+        metavar="PORT",
+        help="Also serve the mobile app's API on the local network (default port "
+        "8766), protected by a pairing code (D-025).",
+    )
     return parser
 
 
@@ -156,6 +165,7 @@ def _ui(args: argparse.Namespace) -> int:
         args.viewer or default_viewer_dir(),
         port=args.port,
         open_browser=not args.no_browser,
+        phone_port=args.phone,
     )
     return 0
 

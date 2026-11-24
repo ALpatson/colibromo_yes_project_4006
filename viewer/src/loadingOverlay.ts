@@ -1,3 +1,4 @@
+import { notifyHost } from "./embed";
 import type { LoadStage } from "./splat";
 
 const overlay = document.getElementById("loading")!;
@@ -6,6 +7,7 @@ const detail = document.getElementById("loading-detail")!;
 const track = bar.parentElement!;
 
 const mb = (n: number) => (n / 1024 / 1024).toFixed(1);
+let lastSent = ""; // progress goes to the embedding app once per percent, not per chunk
 
 export const loadingOverlay = {
   show(title = "Loading room…") {
@@ -16,6 +18,11 @@ export const loadingOverlay = {
   },
 
   progress(stage: LoadStage, loaded: number, total: number) {
+    const key = `${stage}:${total > 0 ? Math.round((loaded / total) * 100) : mb(loaded)}`;
+    if (key !== lastSent) {
+      lastSent = key;
+      notifyHost({ type: "progress", stage, loaded, total });
+    }
     if (stage === "download") {
       track.classList.toggle("indeterminate", total === 0);
       if (total > 0) {
@@ -35,9 +42,11 @@ export const loadingOverlay = {
     track.classList.remove("indeterminate");
     detail.textContent = message;
     detail.classList.add("error");
+    notifyHost({ type: "error", message });
   },
 
   hide() {
+    notifyHost({ type: "loaded" });
     overlay.classList.add("fade");
     setTimeout(() => overlay.classList.add("hidden"), 450);
   },

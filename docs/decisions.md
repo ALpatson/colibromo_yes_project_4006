@@ -357,3 +357,11 @@ So the camera models were **not** what broke NewRoom: with one shared camera and
 **Decision:** `identity_check` compares with every splat (brute force in chunks of about 50 million distances; about 6 s for 1M splats on the laptop). The limit stays 0.015, which is stricter than before since correct splats now score lower; wrong transforms still score far above it (tests: rescale, shift, 10 and 90 degree rotations).
 
 **Consequences:** big rooms no longer fail a correct splat. The 0.0072 / 0.029 / 0.064 calibration in D-013 was measured with the sample.
+
+## D-025 · The mobile app starts against the laptop (`cpipe ui --phone`), before the Step 5 backend · 2026-11-24
+
+**Context:** Step 6 (mobile app) needs the Step 5 backend (scenes, uploads, jobs), which does not exist yet; about 3½ weeks of the project remain. The laptop already runs the whole pipeline through `cpipe ui`, but that page only listens on 127.0.0.1 (D-016), so a phone cannot reach it.
+
+**Decision:** `cpipe ui --phone [PORT]` (default 8766) also starts a small API for the app, on the local network, with the PRD Step 5 `/api/v1/` paths where possible (`docs/api.md`). It is a separate server: the page and its `/api/*` routes stay on 127.0.0.1 only. Every route except `health` needs a pairing code (8 characters, kept in `data/phone_code.txt`, printed at start-up; 10 wrong codes in a minute lock everyone out for that minute). Both servers share one Runner, so there is still one run at a time. Differences from Step 5: a scene is a room folder and has one job (its run); videos are uploaded straight to the laptop (`PUT /scenes/{id}/videos/{file}`) instead of through presigned URLs; `GET /variants/{id}/` copies the splat into the viewer and returns its URL on the laptop's dev server (`npm run dev`, which already listens on the network). The viewer posts `loaded`, `progress` and `error` to the app's WebView (PRD R4.6, `docs/viewer.md`).
+
+**Consequences:** the app works on a phone on the same Wi-Fi as the laptop while `cpipe ui --phone` and the viewer run, and anyone on that network who has the code can upload and start runs; networks that isolate devices (some school/office Wi-Fi) need a phone hotspot instead. The splat is sent at full size (60-170 MB) until Step 3 compresses it. When the backend exists, only the app's base URL and the upload call change.

@@ -2,6 +2,13 @@
 
 One entry per PRD step (newest first). Dates are YYYY-MM-DD.
 
+## 2026-11-24 · Step 6 (start): mobile app against the laptop
+
+- `mobile/`: Expo SDK 58 app (Expo Router, runs in Expo Go): the laptop's rooms with their status, the laptop connection (address + pairing code), and the 3D room in a full-screen WebView with loading progress.
+- `cpipe ui --phone`: a separate API on the local network with the Step 5 `/api/v1/` paths (scenes, video upload, jobs, variants), protected by a pairing code; the page stays on 127.0.0.1 (D-025, `docs/api.md`).
+- Viewer: posts `loaded`, `progress` and `error` to the app's WebView (PRD R4.6, `docs/viewer.md`).
+- 254 CPU tests.
+
 ## 2026-10-28 · Step 1: coordinate check fix
 
 - Fix (D-024): the coordinate check compares COLMAP's points with every splat instead of a 50,000-splat sample, which failed a correct splat of a large room (MeetingRoom3 on Colab, 2.9M splats: 0.0165 sampled, 0.0050 with all). The 0.015 limit is unchanged.

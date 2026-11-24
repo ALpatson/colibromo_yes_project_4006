@@ -1,7 +1,30 @@
-# mobile/: Expo React Native app
+# mobile/: Expo React Native app (Step 6)
 
-> Placeholder (Step 0). Implemented in **Step 6**.
+Expo SDK 58 + TypeScript + Expo Router, run in **Expo Go** (no native build needed, iOS and Android). For now it talks to the laptop's `cpipe ui --phone` instead of the Step 5 backend (D-025, [docs/api.md](../docs/api.md)).
 
-Expo (dev build) + TypeScript + Expo Router. Screens: scene list, new scan, capture guide, video capture (`react-native-vision-camera`), upload, processing status, and the 3D viewer (`react-native-webview` loading the web viewer).
+| Screen | File | PRD R6.2 |
+|---|---|---|
+| Rooms: the laptop's rooms and their status | `src/app/index.tsx` | 1 |
+| Laptop connection: address + pairing code | `src/app/settings.tsx` | R6.3 |
+| 3D room: the web viewer full screen (WebView) | `src/app/viewer/[id].tsx` | 7 |
 
-Planned layout: `app/` (Expo Router screens), `src/` (components, API client, hooks).
+Not done yet: new scan, capture guide, filming, upload, processing.
+
+## Run it
+
+On the laptop (phone and laptop on the same Wi-Fi):
+
+```bash
+cpipe ui --phone          # prints the address and pairing code for the app
+cd viewer && npm run dev  # the viewer the app opens rooms in
+cd mobile && npm install && npx expo start --lan
+```
+
+On the phone: install **Expo Go** (App Store / Play Store) and scan the QR code that `expo start` prints (iPhone: with the Camera app). In the app, tap **Laptop** and enter the address and code.
+
+The first time, Windows asks whether Python and Node.js may accept connections: allow them on **private** networks. If the phone cannot reach the laptop (some school or office Wi-Fi keeps devices apart), connect the laptop to the phone's hotspot instead.
+
+```bash
+npx tsc --noEmit   # type check
+npx expo-doctor    # dependency check
+```

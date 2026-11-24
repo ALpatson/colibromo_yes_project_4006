@@ -1,0 +1,93 @@
+/**
+ * Client for the scene API: for now the laptop's `cpipe ui --phone` (D-025),
+ * which has the same /api/v1/ paths as the planned Step 5 backend (docs/api.md).
+ */
+import type { Server } from "@/settings";
+
+export type JobStatus =
+  "none" | "running" | "succeeded" | "failed" | "waiting_for_colab" | "stopped";
+
+export type SceneSummary = {
+  id: string;
+  name: string;
+  updated_at: number;
+  videos: number;
+  status: JobStatus;
+  ready: boolean;
+};
+
+export type Step = {
+  name: string;
+  status: string;
+  duration_s: number | null;
+  error: string | null;
+};
+
+export type Job = {
+  id: string;
+  status: JobStatus;
+  current_step: string | null;
+  progress: number;
+  steps: Step[];
+  error: string | null;
+  can_continue_partial: boolean;
+  training: { step: number; total: number | null; splats: number | null } | null;
+};
+
+export type Variant = { id: string; kind: "before"; viewer_url: string; size_bytes: number };
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
+
+export const baseUrl = (server: Server) => `http://${server.address.trim()}/api/v1`;
+
+async function request<T>(server: Server, path: string, init: RequestInit = {}): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl(server)}${path}`, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${server.code.trim()}`,
+        ...(init.body ? { "Content-Type": "application/json" } : {}),
+        ...init.headers,
+      },
+    });
+  } catch {
+    throw new ApiError(
+      `Can't reach the laptop at ${server.address}. Is cpipe ui --phone running, and is the phone on the same Wi-Fi?`,
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiError(body?.error ?? `The laptop answered ${response.status}.`, response.status);
+  }
+  return body as T;
+}
+
+export const api = {
+  health: (server: Server) => request<{ status: string }>(server, "/health/"),
+  scenes: (server: Server) => request<SceneSummary[]>(server, "/scenes/"),
+  job: (server: Server, id: string) => request<Job>(server, `/jobs/${encodeURIComponent(id)}/`),
+  variant: (server: Server, id: string) =>
+    request<Variant>(server, `/variants/${encodeURIComponent(id)}/`),
+};
+
+export const statusLabel: Record<JobStatus, string> = {
+  none: "Not processed",
+  running: "Processing…",
+  succeeded: "Ready",
+  failed: "Failed",
+  waiting_for_colab: "Waiting for Colab",
+  stopped: "Stopped",
+};

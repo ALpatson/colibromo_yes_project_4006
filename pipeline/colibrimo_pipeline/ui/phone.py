@@ -1,0 +1,332 @@
+"""Phone API of ``cpipe ui --phone``: the laptop stands in for the Step 5 backend (D-025).
+
+The mobile app (``mobile/``) talks to it over the local Wi-Fi. It has the same
+``/api/v1/`` paths and shapes as PRD Step 5 where it can, so the app can switch to
+the real backend later; the differences (no presigned URLs, a room is a scene and
+its only job) are listed in docs/api.md.
+
+Unlike the page's server (127.0.0.1 only), this one listens on the network, so
+every route except ``health`` needs the pairing code printed at start-up
+(``Authorization: Bearer <code>``). It shares the page's Runner: one run at a time.
+
+Routes::
+
+    GET  /api/v1/health/
+    GET  /api/v1/scenes/                    rooms, newest first
+    POST /api/v1/scenes/                    {"name"} -> the new scene
+    GET  /api/v1/scenes/{id}/               scene, its videos and job
+    PUT  /api/v1/scenes/{id}/videos/{file}?label=bottom|middle|up   raw body
+    POST /api/v1/scenes/{id}/jobs/          {"preset"} -> start the room's run
+    GET  /api/v1/jobs/{id}/                 status, current step, progress
+    GET  /api/v1/variants/{id}/             copies the result to the viewer -> its URL
+"""
+
+from __future__ import annotations
+
+import hmac
+import secrets
+import socket
+import threading
+import time
+from http import HTTPStatus
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote, urlparse
+
+from colibrimo_pipeline.errors import PipelineError
+from colibrimo_pipeline.pipeline import STEP_NAMES
+from colibrimo_pipeline.ui.jobs import (
+    PRESETS,
+    Busy,
+    Runner,
+    UserError,
+    clean_room_name,
+    clean_video_filename,
+    copy_to_viewer,
+    list_rooms,
+    list_videos,
+    read_labels,
+    read_progress,
+    save_upload,
+    set_label,
+)
+from colibrimo_pipeline.ui.server import MAX_UPLOAD_BYTES, JsonHandler
+
+PHONE_HOST = "0.0.0.0"  # the local network: phones on the same Wi-Fi
+VIEWER_PORT = 5173  # the viewer's dev server (npm run dev, listens on the network)
+CODE_FILE = "phone_code.txt"
+CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I
+CODE_LENGTH = 8
+MAX_FAILURES = 10  # wrong codes per minute before every request is refused for a while
+
+
+class NotFound(Exception):
+    """Unknown route (answered with 404)."""
+
+
+class Unauthorized(Exception):
+    """Missing or wrong pairing code (answered with 401)."""
+
+
+def pairing_code(data_dir: Path) -> str:
+    """The code phones must send; kept in data/phone_code.txt across restarts."""
+    path = Path(data_dir) / CODE_FILE
+    if path.is_file():
+        code = path.read_text(encoding="utf-8").strip()
+        if len(code) == CODE_LENGTH and all(c in CODE_ALPHABET for c in code):
+            return code
+    code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(code + "\n", encoding="utf-8")
+    return code
+
+
+def lan_address() -> str:
+    """This computer's address on the local network (for the start-up message)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(
+                ("192.0.2.1", 9)
+            )  # no packet is sent; picks the outgoing interface
+            return s.getsockname()[0]
+        except OSError:
+            return socket.gethostbyname(socket.gethostname())
+
+
+# ---- scenes and jobs (room folders seen as PRD Step 5 objects) -----------------------
+
+
+def job_summary(runner: Runner, room: str) -> dict[str, Any]:
+    """The room's run as a Step 5 job: status, current step, progress 0-1."""
+    progress = read_progress(runner.run_dir(room))
+    running = runner.running and runner.room == room
+    error = runner.errors.get(room)
+    if progress is None:
+        status = "running" if running else ("failed" if error else "none")
+        return {
+            "id": room,
+            "status": status,
+            "current_step": None,
+            "progress": 0.0,
+            "steps": [],
+            "error": error,
+            "can_continue_partial": False,
+            "training": None,
+            "result": None,
+        }
+
+    steps = progress["steps"]
+    current = next((s["name"] for s in steps if s["status"] == "running"), None)
+    done = sum(s["status"] == "succeeded" for s in steps)
+    brush = progress["brush"]
+    if current == "train" and brush and brush.get("total"):
+        done += min(brush["step"] / brush["total"], 1.0)
+    if running:
+        status = "running"
+    elif progress["result"]:
+        status = "succeeded"
+    elif progress["status"] == "failed" or error:
+        status = "failed"
+    elif progress["until"] == "poses" and progress["poses_done"]:
+        status = "waiting_for_colab"  # trained on Colab, then imported on the laptop
+    else:
+        status = "stopped"  # e.g. cpipe ui was closed during the run
+    return {
+        "id": room,
+        "status": status,
+        "current_step": current if running else None,
+        "progress": round(done / len(STEP_NAMES), 3),
+        "steps": steps,
+        "error": progress["error"] or error,
+        "can_continue_partial": progress["can_continue_partial"],
+        "training": brush,
+        "result": progress["result"],
+    }
+
+
+def scene_summary(runner: Runner, room: str) -> dict[str, Any]:
+    folder = runner.uploads_dir / room
+    run_dir = runner.run_dir(room)
+    mtimes = [p.stat().st_mtime for p in (folder, run_dir) if p.exists()]
+    job = job_summary(runner, room)
+    return {
+        "id": room,
+        "name": room,
+        "updated_at": max(mtimes, default=0.0),
+        "videos": len(list_videos(runner.uploads_dir, room)),
+        "status": job["status"],
+        "ready": job["status"] == "succeeded",
+    }
+
+
+# ---- HTTP -----------------------------------------------------------------------------
+
+
+class PhoneApp:
+    """State shared by the phone API's requests."""
+
+    def __init__(self, runner: Runner, viewer_dir: Path | None, code: str):
+        self.runner = runner
+        self.viewer_dir = viewer_dir
+        self.code = code
+        self._failures: list[float] = []
+        self._lock = threading.Lock()
+
+    def check_code(self, header: str | None) -> None:
+        with self._lock:
+            now = time.monotonic()
+            self._failures = [t for t in self._failures if now - t < 60]
+            if len(self._failures) >= MAX_FAILURES:
+                raise Unauthorized("Too many wrong codes; wait a minute.")
+            sent = (header or "").removeprefix("Bearer ").strip().upper()
+            if not hmac.compare_digest(sent.encode(), self.code.encode()):
+                self._failures.append(now)
+                raise Unauthorized("Wrong or missing pairing code.")
+
+
+class PhoneHandler(JsonHandler):
+    app: PhoneApp  # set by make_phone_server
+
+    def _route(self) -> list[str]:
+        """'/api/v1/scenes/x/' -> ['scenes', 'x']; NotFound outside /api/v1/."""
+        parts = [unquote(p) for p in urlparse(self.path).path.split("/") if p]
+        if parts[:2] != ["api", "v1"]:
+            raise NotFound
+        return parts[2:]
+
+    def _handle(self, action, needs_code: bool = True) -> None:
+        try:
+            if needs_code:
+                self.app.check_code(self.headers.get("Authorization"))
+            action()
+        except Unauthorized as exc:
+            self._discard_body()  # checked before anything is read
+            self._error(str(exc), HTTPStatus.UNAUTHORIZED)
+        except NotFound:
+            self._error("Not found.", HTTPStatus.NOT_FOUND)
+        except Busy as exc:
+            self._error(str(exc), HTTPStatus.CONFLICT)
+        except PipelineError as exc:  # UserError, ConfigError, ...
+            self._error(str(exc))
+
+    def _existing_room(self, name: str) -> str:
+        room = clean_room_name(name)
+        if room not in list_rooms(self.app.runner.data_dir):
+            raise NotFound
+        return room
+
+    def do_GET(self) -> None:  # noqa: N802 (stdlib name)
+        try:
+            route = self._route()
+        except NotFound:
+            route = None
+        if route == ["health"]:
+            self._handle(lambda: self._json({"status": "ok"}), needs_code=False)
+            return
+
+        def action():
+            runner = self.app.runner
+            if route == ["scenes"]:
+                scenes = [scene_summary(runner, r) for r in list_rooms(runner.data_dir)]
+                scenes.sort(key=lambda s: s["updated_at"], reverse=True)
+                self._json(scenes)
+            elif route and len(route) == 2 and route[0] == "scenes":
+                room = self._existing_room(route[1])
+                labels = read_labels(runner.uploads_dir, room)
+                scene = scene_summary(runner, room)
+                scene["videos"] = [
+                    {
+                        "name": v.name,
+                        "size": v.stat().st_size,
+                        "label": labels.get(v.name, ""),
+                    }
+                    for v in list_videos(runner.uploads_dir, room)
+                ]
+                scene["job"] = job_summary(runner, room)
+                self._json(scene)
+            elif route and len(route) == 2 and route[0] == "jobs":
+                self._json(job_summary(runner, self._existing_room(route[1])))
+            elif route and len(route) == 2 and route[0] == "variants":
+                self._json(self._variant(self._existing_room(route[1])))
+            else:
+                raise NotFound
+
+        self._handle(action)
+
+    def _variant(self, room: str) -> dict[str, Any]:
+        """The room's splat, copied into the viewer; its URL on this computer's
+        network address (the one the phone reached us on)."""
+        if self.app.viewer_dir is None:
+            raise UserError("No viewer folder configured (cpipe ui --viewer DIR).")
+        run_dir = self.app.runner.run_dir(room)
+        copy_to_viewer(run_dir, self.app.viewer_dir, room)
+        address = self.connection.getsockname()[0]
+        return {
+            "id": room,
+            "kind": "before",
+            "viewer_url": f"http://{address}:{VIEWER_PORT}/?run=runs/{room}",
+            "size_bytes": (run_dir / "scene.ply").stat().st_size,
+        }
+
+    def do_POST(self) -> None:  # noqa: N802
+        def action():
+            body = self._body_json()  # read first, so any error reply arrives
+            route = self._route()
+            runner = self.app.runner
+            if route == ["scenes"]:
+                room = clean_room_name(str(body.get("name", "")))
+                if room in list_rooms(runner.data_dir):
+                    raise UserError(f"A room called '{room}' already exists.")
+                (runner.uploads_dir / room).mkdir(parents=True)
+                self._json(scene_summary(runner, room), HTTPStatus.CREATED)
+            elif len(route) == 3 and route[0] == "scenes" and route[2] == "jobs":
+                room = self._existing_room(route[1])
+                preset = str(body.get("preset", "balanced"))
+                if preset not in PRESETS:
+                    raise UserError(f"Unknown preset '{preset}': use one of {PRESETS}.")
+                runner.start(room, preset)
+                self._json(job_summary(runner, room), HTTPStatus.ACCEPTED)
+            else:
+                raise NotFound
+
+        self._handle(action)
+
+    def do_PUT(self) -> None:  # noqa: N802
+        def action():
+            body_read = False
+            try:
+                route = self._route()
+                if not (
+                    len(route) == 4 and route[0] == "scenes" and route[2] == "videos"
+                ):
+                    raise NotFound
+                room = self._existing_room(route[1])
+                file = clean_video_filename(route[3])
+                label = self._query().get("label", "")
+                length = int(self.headers.get("Content-Length") or -1)
+                if length < 0 or length > MAX_UPLOAD_BYTES:
+                    raise UserError("Missing or too large Content-Length.")
+                runner = self.app.runner
+                if runner.running and runner.room == room:
+                    raise Busy(f"'{room}' is running; wait until it has finished.")
+                body_read = True
+                path = save_upload(runner.uploads_dir, room, file, self.rfile, length)
+            except (NotFound, PipelineError):
+                if not body_read:
+                    self._discard_body()
+                raise
+            if label:
+                set_label(runner.uploads_dir, room, path.name, label)
+            self._json(
+                {"saved": path.name, "size": path.stat().st_size}, HTTPStatus.CREATED
+            )
+
+        self._handle(action)
+
+
+def make_phone_server(
+    app: PhoneApp, port: int, host: str = PHONE_HOST
+) -> ThreadingHTTPServer:
+    handler = type("BoundPhoneHandler", (PhoneHandler,), {"app": app})
+    return ThreadingHTTPServer((host, port), handler)

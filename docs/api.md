@@ -1,5 +1,28 @@
 # API reference
 
-> Placeholder (Step 0). Written in Step 5 (Django + DRF, prefix `/api/v1/`, OpenAPI at `/api/schema/`).
+> The Step 5 backend (Django + DRF, prefix `/api/v1/`, OpenAPI at `/api/schema/`) is not written yet; its planned endpoints are in PRD §8, Step 5, R5.2. Until then the mobile app talks to the laptop's stand-in below (D-025).
 
-Planned endpoints: see PRD §8, Step 5, R5.2.
+## Laptop stand-in: `cpipe ui --phone`
+
+```bash
+cpipe ui --phone            # page on 127.0.0.1:8765, phone API on the network, port 8766
+```
+
+It prints the laptop's address and the **pairing code** (kept in `data/phone_code.txt`). Every route except `health` needs `Authorization: Bearer <code>`; ten wrong codes in a minute lock everyone out for that minute. A scene is a room folder (`data/uploads/<room>/`, `data/runs/<room>/`); its id is the room name, and its job has the same id.
+
+| Method | Path | Step 5 (R5.2) | What it does |
+|---|---|---|---|
+| GET | `/api/v1/health/` | same | `{"status": "ok"}`, no code needed |
+| GET | `/api/v1/scenes/` | same | rooms, newest first: `id`, `name`, `videos`, `status`, `ready` |
+| POST | `/api/v1/scenes/` | same | `{"name"}` → the new scene (201); 400 if the name is taken or invalid |
+| GET | `/api/v1/scenes/{id}/` | same | the scene, its `videos` (`name`, `size`, `label`) and `job` |
+| PUT | `/api/v1/scenes/{id}/videos/{file}?label=bottom\|middle\|up` | presigned upload + `complete` | the video as the raw body (up to 8 GB) |
+| POST | `/api/v1/scenes/{id}/jobs/` | `complete` enqueues the job | `{"preset": "fast"\|"balanced"\|"quality"}` → starts the room's run (202); 409 if a run is going |
+| GET | `/api/v1/jobs/{id}/` | same | `status`, `current_step`, `progress` (0-1), `steps`, `error`, `training` (Brush step/splats) |
+| GET | `/api/v1/variants/{id}/` | same | copies the splat into the viewer; `viewer_url` on the laptop, `size_bytes` |
+
+Job `status`: `none` (never run), `running`, `succeeded`, `failed`, `waiting_for_colab` (stopped after COLMAP to train on Colab, D-020), `stopped` (e.g. `cpipe ui` was closed during the run). Not available yet: `POST /jobs/{id}/cancel/`.
+
+```bash
+curl -H "Authorization: Bearer ABCD2345" http://192.168.1.20:8766/api/v1/scenes/
+```
