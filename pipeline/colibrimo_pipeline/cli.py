@@ -150,6 +150,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Also serve the mobile app's API on the local network (default port "
         "8766), protected by a pairing code (D-025).",
     )
+    ui.add_argument(
+        "--viewer-port",
+        type=int,
+        default=5173,
+        help="Port of the viewer's dev server, for the room links sent to the app "
+        "(default 5173; start the viewer with npm run dev -- --port N if 5173 is taken).",
+    )
     return parser
 
 
@@ -166,6 +173,7 @@ def _ui(args: argparse.Namespace) -> int:
         port=args.port,
         open_browser=not args.no_browser,
         phone_port=args.phone,
+        viewer_port=args.viewer_port,
     )
     return 0
 

@@ -54,7 +54,9 @@ from colibrimo_pipeline.ui.jobs import (
 from colibrimo_pipeline.ui.server import MAX_UPLOAD_BYTES, JsonHandler
 
 PHONE_HOST = "0.0.0.0"  # the local network: phones on the same Wi-Fi
-VIEWER_PORT = 5173  # the viewer's dev server (npm run dev, listens on the network)
+VIEWER_PORT = (
+    5173  # the viewer's dev server (npm run dev, listens on the network); --viewer-port
+)
 CODE_FILE = "phone_code.txt"
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I
 CODE_LENGTH = 8
@@ -166,10 +168,17 @@ def scene_summary(runner: Runner, room: str) -> dict[str, Any]:
 class PhoneApp:
     """State shared by the phone API's requests."""
 
-    def __init__(self, runner: Runner, viewer_dir: Path | None, code: str):
+    def __init__(
+        self,
+        runner: Runner,
+        viewer_dir: Path | None,
+        code: str,
+        viewer_port: int = VIEWER_PORT,
+    ):
         self.runner = runner
         self.viewer_dir = viewer_dir
         self.code = code
+        self.viewer_port = viewer_port
         self._failures: list[float] = []
         self._lock = threading.Lock()
 
@@ -265,7 +274,7 @@ class PhoneHandler(JsonHandler):
         return {
             "id": room,
             "kind": "before",
-            "viewer_url": f"http://{address}:{VIEWER_PORT}/?run=runs/{room}",
+            "viewer_url": f"http://{address}:{self.app.viewer_port}/?run=runs/{room}",
             "size_bytes": (run_dir / "scene.ply").stat().st_size,
         }
 

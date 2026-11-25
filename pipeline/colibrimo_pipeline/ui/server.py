@@ -304,6 +304,7 @@ def serve(
     port: int = 8765,
     open_browser: bool = True,
     phone_port: int | None = None,
+    viewer_port: int = 5173,
 ) -> None:
     """Run the UI until Ctrl+C; with ``phone_port``, also the phone API (D-025)."""
     runner = Runner(data_dir, overrides)
@@ -324,7 +325,9 @@ def serve(
         )
 
         code = pairing_code(data_dir)
-        phone_server = make_phone_server(PhoneApp(runner, viewer_dir, code), phone_port)
+        phone_server = make_phone_server(
+            PhoneApp(runner, viewer_dir, code, viewer_port), phone_port
+        )
         threading.Thread(target=phone_server.serve_forever, daemon=True).start()
         print(
             f"Phone app: address {lan_address()}:{phone_port}, pairing code {code} "
