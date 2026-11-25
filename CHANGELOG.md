@@ -2,6 +2,13 @@
 
 One entry per PRD step (newest first). Dates are YYYY-MM-DD.
 
+## 2026-11-25 · Stage 3 (early start): scene editing, Phase A geometry
+
+- `cpipe edit prepare --run <run>`: up, floor, walls (and unit fronts), ceiling and metric scale with a confidence, fitted to the splat; `edits/scene_frame.json` with a floor-frame transform (not applied to scene.ply), and check images (floor plan; filmed frame | CPU preview | fitted planes). Run files are only read (D-027, D-028, `docs/editing.md`).
+- `utils/splat.py`: read and write every splat property by name, byte for byte (Brush and gsplat), decoded opacity, scales, quaternions, colours and SH; reusable by Step 3.
+- Checked on myRoom2 (Brush) and MeetingRoom3 (gsplat): quaternions are (w, x, y, z); nominal filming heights don't match how the rooms were filmed, so the scale comes from a typical ceiling height (medium confidence) for now.
+- 266 CPU tests.
+
 ## 2026-11-24 · Step 6 (start): mobile app against the laptop
 
 - `mobile/`: Expo SDK 58 app (Expo Router, runs in Expo Go): the laptop's rooms with their status, the laptop connection (address + pairing code), and the 3D room in a full-screen WebView with loading progress.

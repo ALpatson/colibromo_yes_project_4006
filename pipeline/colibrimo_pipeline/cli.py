@@ -12,6 +12,7 @@ Examples::
     cpipe evaluate --output runs/room1   # PSNR/SSIM/LPIPS on held-out frames (GPU)
     cpipe config --preset fast                                         # show settings
     cpipe ui                                                           # local web page
+    cpipe edit prepare --run runs/room1  # floor, walls, scale of a finished room
 """
 
 from __future__ import annotations
@@ -113,6 +114,33 @@ def build_parser() -> argparse.ArgumentParser:
     config = sub.add_parser("config", help="Print the resolved configuration as YAML.")
     _add_config_arguments(config)
 
+    edit = sub.add_parser(
+        "edit", help="Edit a finished room automatically (docs/editing.md, D-027)."
+    )
+    edit_sub = edit.add_subparsers(dest="edit_command", required=True)
+    prepare = edit_sub.add_parser(
+        "prepare",
+        help="Fit gravity, floor, walls, ceiling and metric scale "
+        "(edits/scene_frame.json) and make check images.",
+    )
+    prepare.add_argument("--run", required=True, type=Path, help="Run folder.")
+    prepare.add_argument(
+        "--force", action="store_true", help="Redo it even if up to date."
+    )
+    prepare.add_argument(
+        "--views",
+        type=int,
+        default=4,
+        help="Filmed frames rendered as checks (default 4).",
+    )
+    prepare.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Override an edit setting, e.g. --set scale.heights_m.middle=1.5.",
+    )
+
     ui = sub.add_parser(
         "ui",
         help="Local web page to upload videos and run the pipeline (this computer only).",
@@ -178,6 +206,39 @@ def _ui(args: argparse.Namespace) -> int:
     return 0
 
 
+def _edit(args: argparse.Namespace) -> int:
+    import logging
+
+    from colibrimo_pipeline.edit.config import load_edit_config
+    from colibrimo_pipeline.edit.prepare import prepare
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    config = load_edit_config(parse_set_overrides(args.set))
+    frame = prepare(args.run, config, force=args.force, views=args.views)
+    scale = frame["scale"]
+    print(
+        f"Up corrected by {frame['up_correction_deg']} deg from the cameras' average."
+    )
+    print(
+        f"Floor: {frame['floor']['num_gaussians']} Gaussians; walls: {len(frame['walls'])}; "
+        f"ceiling: {'yes' if frame['ceiling'] else 'not found'}."
+    )
+    print(
+        f"Scale: {scale['metres_per_unit']} m per unit ({scale['confidence']}, {scale['source']})."
+    )
+    if scale.get("ceiling_height_m"):
+        print(f"Ceiling height: {scale['ceiling_height_m']} m.")
+    for warning in scale["warnings"]:
+        print(f"Warning: {warning}")
+    print(
+        f"Flat Gaussians on the planes (diagnostic): {frame['flat_gaussian_alignment']}"
+    )
+    print(
+        f"Written: {args.run / 'edits' / 'scene_frame.json'}; checks in edits/checks/prepare/"
+    )
+    return 0
+
+
 def _check(run_dir: Path) -> int:
     from colibrimo_pipeline.check import check_run, describe
 
@@ -202,6 +263,8 @@ def main(argv: list[str] | None = None) -> int:
             return _ui(args)
         if args.command == "check":
             return _check(args.output)
+        if args.command == "edit":
+            return _edit(args)
         if args.command == "evaluate":
             from colibrimo_pipeline.evaluate import describe, evaluate_existing_run
 
