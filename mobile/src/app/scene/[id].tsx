@@ -5,7 +5,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { api, type Job, type Label, LABELS, type SceneDetail, statusLabel } from "@/api";
-import { loadPending, savePending } from "@/pending";
+import {
+  type FilmedVideo,
+  findUnassigned,
+  forgetUploaded,
+  loadPending,
+  savePending,
+} from "@/pending";
 import { Spacing, type Palette } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { loadServer } from "@/settings";
@@ -35,6 +41,7 @@ export default function SceneScreen() {
   const [upload, setUpload] = useState<Upload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showTips, setShowTips] = useState(false);
+  const [unassigned, setUnassigned] = useState<FilmedVideo[]>([]);
   const cancelUpload = useRef<(() => void) | null>(null);
 
   // Videos waiting to be uploaded, saved on the phone at every change.
@@ -42,7 +49,7 @@ export default function SceneScreen() {
     (update: (videos: LocalVideo[]) => LocalVideo[]) =>
       setLocalState((videos) => {
         const next = update(videos);
-        savePending(id, next);
+        savePending(id, next).then(() => findUnassigned().then(setUnassigned));
         return next;
       }),
     [id],
@@ -63,6 +70,7 @@ export default function SceneScreen() {
   useFocusEffect(
     useCallback(() => {
       loadPending(id).then(setLocalState);
+      findUnassigned().then(setUnassigned);
       refresh();
     }, [id, refresh]),
   );
@@ -111,8 +119,9 @@ export default function SceneScreen() {
         );
         cancelUpload.current = task.cancel;
         setUpload({ label: video.label, sent: 0, total: video.size ?? 0 });
-        await task.done();
+        await task.done(); // throws unless the laptop has the whole video
         setLocal((videos) => videos.filter((v) => v !== video));
+        forgetUploaded(video);
       }
       setUpload(null);
       await api.startJob(server, id);
@@ -200,6 +209,38 @@ export default function SceneScreen() {
         );
       })}
 
+      {!busy && unassigned.length > 0 && (
+        <View style={[styles.card, styles.job, { backgroundColor: theme.backgroundElement }]}>
+          <Text style={[styles.label, { color: theme.text, textTransform: "none" }]}>
+            Filmed in the app, not uploaded
+          </Text>
+          <Text style={{ color: theme.textSecondary }}>
+            Newest first. Tap the height a video was filmed at to add it to this room.
+          </Text>
+          {unassigned.map((video) => (
+            <View key={video.uri} style={styles.recover}>
+              <Text style={{ color: theme.text, flex: 1 }}>
+                {video.time ? new Date(video.time).toLocaleString() : "Unknown time"} ·{" "}
+                {mb(video.size)}
+              </Text>
+              {LABELS.filter((l) => !onLaptop(l)).map((label) => (
+                <SmallButton
+                  key={label}
+                  title={label}
+                  theme={theme}
+                  onPress={() =>
+                    setLocal((videos) => [
+                      ...videos.filter((v) => v.label !== label),
+                      { uri: video.uri, label, size: video.size },
+                    ])
+                  }
+                />
+              ))}
+            </View>
+          ))}
+        </View>
+      )}
+
       {error && <Text style={{ color: theme.danger }}>{error}</Text>}
 
       {(local.length > 0 || canStart) && (
@@ -224,7 +265,7 @@ export default function SceneScreen() {
 
       <Pressable onPress={() => setShowTips((s) => !s)}>
         <Text style={[styles.heading, { color: theme.text }]}>
-          {showTips ? "â–¾" : "â–¸"} How to film a room
+          {showTips ? "▾" : "▸"} How to film a room
         </Text>
       </Pressable>
       {showTips && <Tips theme={theme} />}
@@ -248,7 +289,7 @@ function JobCard({ job, theme, sceneId }: { job: Job; theme: Palette; sceneId: s
           <Text style={{ color: theme.text }}>
             {job.current_step ? (STEP_NAMES[job.current_step] ?? job.current_step) : "Starting"}
             {job.training?.total
-              ? ` Â· step ${job.training.step.toLocaleString()} of ${job.training.total.toLocaleString()}`
+              ? ` · step ${job.training.step.toLocaleString()} of ${job.training.total.toLocaleString()}`
               : ""}
           </Text>
           <Bar value={job.progress} theme={theme} />
@@ -322,7 +363,7 @@ function Tips({ theme }: { theme: Palette }) {
     "Three videos, one per height: bottom (knee to hip), middle (chest), up (arms raised).",
     "Walk slowly along the walls, facing into the room, all the way round. Don't spin in the middle.",
     "Turn slowly at corners; quick turns make blurry frames.",
-    "About 1â€“1.5 minutes per video. Finish where you started.",
+    "About 1–1.5 minutes per video. Finish where you started.",
     "Hold the phone the same way for all three (landscape recommended).",
     "Avoid mirrors and filming straight into bright windows.",
   ];
@@ -330,7 +371,7 @@ function Tips({ theme }: { theme: Palette }) {
     <View style={{ gap: Spacing.two }}>
       {tips.map((tip) => (
         <Text key={tip} style={{ color: theme.text, lineHeight: 21 }}>
-          â€¢ {tip}
+          • {tip}
         </Text>
       ))}
     </View>
@@ -351,6 +392,7 @@ const styles = StyleSheet.create({
   job: { flexDirection: "column", alignItems: "stretch", gap: Spacing.two },
   label: { fontSize: 17, fontWeight: "600", textTransform: "capitalize" },
   actions: { flexDirection: "row", gap: Spacing.two },
+  recover: { flexDirection: "row", alignItems: "center", gap: Spacing.one, flexWrap: "wrap" },
   small: { borderWidth: 1.5, borderRadius: 8, paddingVertical: 6, paddingHorizontal: 12 },
   button: { marginTop: Spacing.two, borderRadius: 10, paddingVertical: 14, alignItems: "center" },
   buttonText: { fontSize: 17, fontWeight: "600" },
