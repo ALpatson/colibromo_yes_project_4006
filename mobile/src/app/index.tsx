@@ -41,11 +41,19 @@ export default function RoomsScreen() {
     <View style={{ flex: 1, backgroundColor: theme.background }}>
       <Stack.Screen
         options={{
-          headerRight: () => (
+          headerLeft: () => (
             <Pressable onPress={() => router.push("/settings")} hitSlop={12}>
               <Text style={{ color: theme.accent, fontSize: 17 }}>Laptop</Text>
             </Pressable>
           ),
+          headerRight: () =>
+            needsServer ? undefined : (
+              <Pressable onPress={() => router.push("/new")} hitSlop={12}>
+                <Text style={{ color: theme.accent, fontSize: 17, fontWeight: "600" }}>
+                  + New room
+                </Text>
+              </Pressable>
+            ),
         }}
       />
       <FlatList
@@ -78,8 +86,7 @@ function SceneRow({ scene, theme }: { scene: SceneSummary; theme: Palette }) {
           : theme.textSecondary;
   return (
     <Pressable
-      disabled={!scene.ready}
-      onPress={() => router.push({ pathname: "/viewer/[id]", params: { id: scene.id } })}
+      onPress={() => router.push({ pathname: "/scene/[id]", params: { id: scene.id } })}
       style={({ pressed }) => [
         styles.row,
         { backgroundColor: theme.backgroundElement, opacity: pressed ? 0.7 : 1 },
@@ -92,7 +99,7 @@ function SceneRow({ scene, theme }: { scene: SceneSummary; theme: Palette }) {
         </Text>
       </View>
       <Text style={{ color: colour, fontWeight: "600" }}>{statusLabel[scene.status]}</Text>
-      {scene.ready && <Text style={[styles.chevron, { color: theme.textSecondary }]}>›</Text>}
+      <Text style={[styles.chevron, { color: theme.textSecondary }]}>›</Text>
     </Pressable>
   );
 }
@@ -112,7 +119,7 @@ function Empty({
       <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
         {needsServer
           ? "Connect to the laptop that runs the pipeline to see its rooms."
-          : "No rooms on the laptop yet."}
+          : "No rooms on the laptop yet. Tap + New room to scan one."}
       </Text>
       {needsServer && (
         <Pressable

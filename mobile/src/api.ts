@@ -36,6 +36,15 @@ export type Job = {
 
 export type Variant = { id: string; kind: "before"; viewer_url: string; size_bytes: number };
 
+/** The phone's height while filming (docs/capture-guide.md: one video per height). */
+export type Label = "bottom" | "middle" | "up";
+export const LABELS: Label[] = ["bottom", "middle", "up"];
+
+export type SceneDetail = Omit<SceneSummary, "videos"> & {
+  videos: { name: string; size: number; label: Label | "" }[];
+  job: Job;
+};
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -78,6 +87,15 @@ async function request<T>(server: Server, path: string, init: RequestInit = {}):
 export const api = {
   health: (server: Server) => request<{ status: string }>(server, "/health/"),
   scenes: (server: Server) => request<SceneSummary[]>(server, "/scenes/"),
+  createScene: (server: Server, name: string) =>
+    request<SceneSummary>(server, "/scenes/", { method: "POST", body: JSON.stringify({ name }) }),
+  scene: (server: Server, id: string) =>
+    request<SceneDetail>(server, `/scenes/${encodeURIComponent(id)}/`),
+  startJob: (server: Server, id: string) =>
+    request<Job>(server, `/scenes/${encodeURIComponent(id)}/jobs/`, {
+      method: "POST",
+      body: JSON.stringify({ preset: "balanced" }),
+    }),
   job: (server: Server, id: string) => request<Job>(server, `/jobs/${encodeURIComponent(id)}/`),
   variant: (server: Server, id: string) =>
     request<Variant>(server, `/variants/${encodeURIComponent(id)}/`),

@@ -11,6 +11,9 @@ export default function RootLayout() {
           name="settings"
           options={{ title: "Laptop connection", presentation: "modal" }}
         />
+        <Stack.Screen name="new" options={{ title: "New room" }} />
+        <Stack.Screen name="scene/[id]" options={{ title: "" }} />
+        <Stack.Screen name="capture" options={{ headerShown: false, gestureEnabled: false }} />
         <Stack.Screen name="viewer/[id]" options={{ headerShown: false }} />
       </Stack>
     </ThemeProvider>

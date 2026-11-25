@@ -32,6 +32,20 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "The app films the room to build its 3D model.",
+          "microphonePermission": "Videos are recorded with sound by the camera.",
+          "recordAudioAndroid": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "The app uploads videos of a room that you choose to build its 3D model."
+        }
       ]
     ],
     "experiments": {

@@ -8,6 +8,7 @@ One entry per PRD step (newest first). Dates are YYYY-MM-DD.
 - `cpipe ui --phone`: a separate API on the local network with the Step 5 `/api/v1/` paths (scenes, video upload, jobs, variants), protected by a pairing code; the page stays on 127.0.0.1 (D-025, `docs/api.md`).
 - Viewer: posts `loaded`, `progress` and `error` to the app's WebView (PRD R4.6, `docs/viewer.md`).
 - 254 CPU tests.
+- 2026-11-25: new scan flow: name a room, film each height in the app or choose videos from the gallery, upload with progress (streamed natively, screen kept awake), start processing and follow it live, then open the room in 3D. Expo Go modules only (D-026). `cpipe ui --viewer-port` for when 5173 is taken.
 
 ## 2026-10-28 · Step 1: coordinate check fix
 
