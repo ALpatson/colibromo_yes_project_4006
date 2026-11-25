@@ -6,7 +6,7 @@ import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { Label } from "@/api";
-import { addCaptured } from "@/captured";
+import { addPending } from "@/pending";
 import { Spacing } from "@/constants/theme";
 
 const HINTS: Record<Label, string> = {
@@ -72,7 +72,7 @@ export default function CaptureScreen() {
         Platform.OS === "ios" ? { codec: "avc1" } : undefined,
       );
       if (video?.uri) {
-        addCaptured(id, { uri: video.uri, label, size: null });
+        await addPending(id, { uri: video.uri, label, size: null });
         router.back();
       }
     } catch (err) {
@@ -107,12 +107,12 @@ export default function CaptureScreen() {
         {recording ? (
           <Text style={styles.timer}>
             {clock(seconds)}
-            {seconds > 0 && seconds < 45 ? "  · keep going, about 1 min" : ""}
-            {seconds >= 45 && seconds < 120 ? "  · stop when you're back at the start" : ""}
-            {seconds >= 120 ? "  · long enough, you can stop" : ""}
+            {seconds > 0 && seconds < 45 ? "  Â· keep going, about 1 min" : ""}
+            {seconds >= 45 && seconds < 120 ? "  Â· stop when you're back at the start" : ""}
+            {seconds >= 120 ? "  Â· long enough, you can stop" : ""}
           </Text>
         ) : (
-          <Text style={styles.small}>About 1–1.5 minutes. Move slowly, turn slowly.</Text>
+          <Text style={styles.small}>About 1â€“1.5 minutes. Move slowly, turn slowly.</Text>
         )}
         {error && <Text style={styles.error}>{error}</Text>}
         <View style={styles.controls}>

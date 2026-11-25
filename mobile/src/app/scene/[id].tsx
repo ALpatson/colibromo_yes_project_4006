@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { api, type Job, type Label, LABELS, type SceneDetail, statusLabel } from "@/api";
-import { takeCaptured } from "@/captured";
+import { loadPending, savePending } from "@/pending";
 import { Spacing, type Palette } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { loadServer } from "@/settings";
@@ -31,11 +31,22 @@ export default function SceneScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const theme = useTheme();
   const [scene, setScene] = useState<SceneDetail | null>(null);
-  const [local, setLocal] = useState<LocalVideo[]>([]);
+  const [local, setLocalState] = useState<LocalVideo[]>([]);
   const [upload, setUpload] = useState<Upload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showTips, setShowTips] = useState(false);
   const cancelUpload = useRef<(() => void) | null>(null);
+
+  // Videos waiting to be uploaded, saved on the phone at every change.
+  const setLocal = useCallback(
+    (update: (videos: LocalVideo[]) => LocalVideo[]) =>
+      setLocalState((videos) => {
+        const next = update(videos);
+        savePending(id, next);
+        return next;
+      }),
+    [id],
+  );
 
   const refresh = useCallback(async () => {
     try {
@@ -47,15 +58,11 @@ export default function SceneScreen() {
     }
   }, [id]);
 
-  // On showing the screen: refresh, and pick up videos filmed on the capture screen.
+  // On showing the screen: refresh, and reload the waiting videos (also those
+  // just filmed on the capture screen).
   useFocusEffect(
     useCallback(() => {
-      const filmed = takeCaptured(id);
-      if (filmed.length)
-        setLocal((videos) => [
-          ...videos.filter((v) => !filmed.some((f) => f.label === v.label)),
-          ...filmed,
-        ]);
+      loadPending(id).then(setLocalState);
       refresh();
     }, [id, refresh]),
   );
@@ -111,8 +118,13 @@ export default function SceneScreen() {
       await api.startJob(server, id);
       await refresh();
     } catch (err) {
-      setError(String(err instanceof Error ? err.message : err));
       setUpload(null);
+      await refresh(); // show what did reach the laptop
+      setError(
+        `${String(err instanceof Error ? err.message : err)} Check the phone is still on the ` +
+          "laptop's Wi-Fi (not mobile data), then tap the button again: videos already on " +
+          "the laptop are not sent twice.",
+      );
     } finally {
       cancelUpload.current = null;
       deactivateKeepAwake("upload");
@@ -212,7 +224,7 @@ export default function SceneScreen() {
 
       <Pressable onPress={() => setShowTips((s) => !s)}>
         <Text style={[styles.heading, { color: theme.text }]}>
-          {showTips ? "▾" : "▸"} How to film a room
+          {showTips ? "â–¾" : "â–¸"} How to film a room
         </Text>
       </Pressable>
       {showTips && <Tips theme={theme} />}
@@ -236,7 +248,7 @@ function JobCard({ job, theme, sceneId }: { job: Job; theme: Palette; sceneId: s
           <Text style={{ color: theme.text }}>
             {job.current_step ? (STEP_NAMES[job.current_step] ?? job.current_step) : "Starting"}
             {job.training?.total
-              ? ` · step ${job.training.step.toLocaleString()} of ${job.training.total.toLocaleString()}`
+              ? ` Â· step ${job.training.step.toLocaleString()} of ${job.training.total.toLocaleString()}`
               : ""}
           </Text>
           <Bar value={job.progress} theme={theme} />
@@ -310,7 +322,7 @@ function Tips({ theme }: { theme: Palette }) {
     "Three videos, one per height: bottom (knee to hip), middle (chest), up (arms raised).",
     "Walk slowly along the walls, facing into the room, all the way round. Don't spin in the middle.",
     "Turn slowly at corners; quick turns make blurry frames.",
-    "About 1–1.5 minutes per video. Finish where you started.",
+    "About 1â€“1.5 minutes per video. Finish where you started.",
     "Hold the phone the same way for all three (landscape recommended).",
     "Avoid mirrors and filming straight into bright windows.",
   ];
@@ -318,7 +330,7 @@ function Tips({ theme }: { theme: Palette }) {
     <View style={{ gap: Spacing.two }}>
       {tips.map((tip) => (
         <Text key={tip} style={{ color: theme.text, lineHeight: 21 }}>
-          • {tip}
+          â€¢ {tip}
         </Text>
       ))}
     </View>
