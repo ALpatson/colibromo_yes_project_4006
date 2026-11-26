@@ -3,17 +3,18 @@
  * room, so leaving the room's screen or closing the app does not lose the list.
  *
  * Gallery videos stay where they are. Videos filmed in the app are moved out of
- * the camera's cache (which the system may clear) into the app's documents, and
- * deleted only once the laptop has them.
+ * the camera's cache (which the system may clear) into the app's documents as
+ * `<room>~<height>~<time>.<ext>`, so even if the list is lost they go back to
+ * their room and height by themselves, and are deleted only once the laptop
+ * has them.
  */
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Directory, File, Paths } from "expo-file-system";
 
+import { LABELS, type Label } from "@/api";
 import type { LocalVideo } from "@/upload";
 
-const PREFIX = "pending:";
-const key = (sceneId: string) => `${PREFIX}${sceneId}`;
-const VIDEO = /\.(mp4|mov|m4v)$/i;
+const key = (sceneId: string) => `pending:${sceneId}`;
 
 const filmedDir = () => new Directory(Paths.document, "filmed");
 
@@ -25,14 +26,44 @@ function fileExists(uri: string): boolean {
   }
 }
 
-/** The room's waiting videos whose files still exist. */
-export async function loadPending(sceneId: string): Promise<LocalVideo[]> {
-  try {
-    const videos = JSON.parse((await AsyncStorage.getItem(key(sceneId))) ?? "[]") as LocalVideo[];
-    return videos.filter((v) => fileExists(v.uri));
-  } catch {
-    return [];
+/** Videos filmed in the app for this room, newest per height (from their names). */
+function filmedFor(sceneId: string): LocalVideo[] {
+  const dir = filmedDir();
+  if (!dir.exists) return [];
+  const newest = new Map<Label, { file: File; time: number }>();
+  for (const entry of dir.list()) {
+    if (!(entry instanceof File)) continue;
+    const [room, label, time] = entry.name.split("~");
+    if (room !== sceneId || !LABELS.includes(label as Label)) continue;
+    const t = parseInt(time, 10) || 0;
+    if (t >= (newest.get(label as Label)?.time ?? -1))
+      newest.set(label as Label, { file: entry, time: t });
   }
+  return [...newest].map(([label, { file }]) => ({
+    uri: file.uri,
+    label,
+    size: file.size || null,
+  }));
+}
+
+/** The room's waiting videos whose files still exist, plus any filmed video of a
+ * height the list has no video for (the list was lost or never saved). */
+export async function loadPending(sceneId: string): Promise<LocalVideo[]> {
+  let videos: LocalVideo[] = [];
+  try {
+    videos = JSON.parse((await AsyncStorage.getItem(key(sceneId))) ?? "[]") as LocalVideo[];
+  } catch {
+    // unreadable list: rebuilt from the filmed videos below
+  }
+  videos = videos.filter((v) => fileExists(v.uri));
+  try {
+    for (const filmed of filmedFor(sceneId)) {
+      if (!videos.some((v) => v.label === filmed.label)) videos.push(filmed);
+    }
+  } catch {
+    // unreadable folder: keep the list as it is
+  }
+  return videos;
 }
 
 export async function savePending(sceneId: string, videos: LocalVideo[]) {
@@ -40,12 +71,14 @@ export async function savePending(sceneId: string, videos: LocalVideo[]) {
   else await AsyncStorage.removeItem(key(sceneId));
 }
 
-/** A video just filmed: moved to safe storage and added to the room's waiting list. */
-export async function keepFilmed(sceneId: string, uri: string, label: LocalVideo["label"]) {
+/** A video just filmed: moved to safe storage under its room and height, and
+ * added to the room's waiting list. */
+export async function keepFilmed(sceneId: string, uri: string, label: Label) {
   const dir = filmedDir();
   dir.create({ intermediates: true, idempotent: true });
   const file = new File(uri);
   await file.move(dir); // updates file.uri
+  file.rename(`${sceneId}~${label}~${Date.now()}.${file.extension.replace(".", "") || "mp4"}`);
   const video: LocalVideo = { uri: file.uri, label, size: file.size || null };
   const videos = await loadPending(sceneId);
   await savePending(sceneId, [...videos.filter((v) => v.label !== label), video]);
@@ -59,36 +92,4 @@ export function forgetUploaded(video: LocalVideo) {
   } catch {
     // already gone
   }
-}
-
-export type FilmedVideo = { uri: string; size: number; time: number };
-
-/**
- * Videos filmed in the app that no room is waiting for (e.g. lost before the
- * list was kept): in the app's safe folder or still in the camera's cache.
- */
-export async function findUnassigned(): Promise<FilmedVideo[]> {
-  const keys = (await AsyncStorage.getAllKeys()).filter((k) => k.startsWith(PREFIX));
-  const used = new Set<string>();
-  for (const [, raw] of await AsyncStorage.multiGet(keys)) {
-    for (const v of JSON.parse(raw ?? "[]") as LocalVideo[]) used.add(v.uri);
-  }
-  const found: FilmedVideo[] = [];
-  const visit = (dir: Directory, depth: number) => {
-    if (!dir.exists) return;
-    for (const entry of dir.list()) {
-      if (entry instanceof Directory) {
-        if (depth > 0) visit(entry, depth - 1);
-      } else if (VIDEO.test(entry.name) && !used.has(entry.uri) && entry.size > 0) {
-        found.push({ uri: entry.uri, size: entry.size, time: entry.lastModified ?? 0 });
-      }
-    }
-  };
-  try {
-    visit(filmedDir(), 0);
-    visit(Paths.cache, 2); // expo-camera records into the cache (e.g. cache/Camera/)
-  } catch {
-    // unreadable folder: show what was found
-  }
-  return found.sort((a, b) => b.time - a.time);
 }
