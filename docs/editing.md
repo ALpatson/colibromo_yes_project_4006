@@ -8,7 +8,7 @@ anything in 3D (decision D-027). This is Stage 3 research (PRD §10) started ear
 |---|---|---|
 | A. Geometry: up, floor, walls, ceiling, metric scale, previews | `cpipe edit prepare` | done |
 | B. Labels for every Gaussian (text-prompted segmentation, voting) | `cpipe edit label` | done |
-| C. Edits: recolor, remove, clear, insert, swap | `cpipe edit recolor ...` | planned |
+| C. Edits: recolor (done, limited on plain walls: D-030), remove, clear, insert, swap | `cpipe edit recolor ...` | in progress |
 | D. Before/after in the viewer | | planned |
 
 Everything is written under the run folder's `edits/`. The run's `scene.ply` and
@@ -56,6 +56,25 @@ coloured by class (grey = unknown), with `legend.png`.
 **Limits:** the detector confuses similar things (a free-standing table as "countertop"); a
 thin object can split into several (table legs); 10-15% of Gaussians stay unknown. Edits check
 confidence and sizes before acting.
+
+## Phase C: edits
+
+Every edit writes `edits/<name>/`: `scene.ply` (the run's own is never written),
+`labels.npy`, `edit.json` (what was asked and changed, warnings) and `before_after/` previews
+from the filmed poses that see the change best. `--from <name>` starts from an earlier edit.
+An edit refuses (nothing written) for an unknown target, or fewer than 200 or too uncertain
+(mean confidence < 0.55) Gaussians.
+
+```bash
+cpipe edit recolor --run data/runs/myRoom2 --target wall --color "#9CAF88" --name sage-walls
+cpipe edit recolor --run ... --target chair --instance 1 --color "#202020" --from sage-walls
+```
+
+**recolor:** keeps each Gaussian's shading (lightness relative to the target's mean) and takes
+the hue from the new colour; turns the view-dependent colour down. Only the paint changes:
+Gaussians close (ΔE 20) to the main colour of their wall, so things on it keep theirs. Limit
+(D-030): plain walls in a splat are a few huge hazy Gaussians around the wall, so on myRoom2
+the walls barely change; that needs re-optimising the splat on repainted images.
 
 ## Phase A: `cpipe edit prepare`
 

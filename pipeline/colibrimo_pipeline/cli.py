@@ -150,6 +150,23 @@ def build_parser() -> argparse.ArgumentParser:
             metavar="KEY=VALUE",
             help="Override an edit setting, e.g. --set scale.heights_m.middle=1.5.",
         )
+    recolor = edit_sub.add_parser(
+        "recolor",
+        help="Paint a labelled surface or object a plain colour, keeping its shading "
+        "(edits/<name>/scene.ply).",
+    )
+    recolor.add_argument("--run", required=True, type=Path, help="Run folder.")
+    recolor.add_argument("--target", required=True, help="A class, e.g. wall.")
+    recolor.add_argument("--color", required=True, help="#RRGGBB, e.g. #9CAF88.")
+    recolor.add_argument(
+        "--instance", type=int, help="Only this object of the class (objects.json)."
+    )
+    recolor.add_argument(
+        "--name", help="Edit name (default from the target and colour)."
+    )
+    recolor.add_argument(
+        "--from", dest="source", help="Start from this earlier edit (chain edits)."
+    )
 
     ui = sub.add_parser(
         "ui",
@@ -223,6 +240,18 @@ def _edit(args: argparse.Namespace) -> int:
     from colibrimo_pipeline.edit.prepare import prepare
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if args.edit_command == "recolor":
+        from colibrimo_pipeline.edit.ops import recolor
+
+        info = recolor(
+            args.run, args.target, args.color, args.instance, args.name, args.source
+        )
+        print(
+            f"Recoloured {info['gaussians_changed']} Gaussians "
+            f"(confidence {info['mean_confidence']}): {args.run / info['scene']}"
+        )
+        print("Before/after:", ", ".join(info["previews"]))
+        return 0
     overrides = parse_set_overrides(args.set)
     if args.edit_command == "label":
         if args.classes:
