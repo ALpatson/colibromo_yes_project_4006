@@ -120,9 +120,79 @@ class ScaleConfig(_Section):
     )
 
 
+class LabelConfig(_Section):
+    """A class for every Gaussian (``cpipe edit label``, D-029)."""
+
+    classes: list[str] = Field(
+        default_factory=lambda: [
+            "wall", "floor", "ceiling", "door", "window", "table", "chair", "sofa",
+            "bed", "stove", "cabinet", "countertop", "objects on table",
+            "fridge", "painting",
+        ],  # fmt: skip
+        description="Text prompts, one per class (at most 254). The detector names "
+        "everything with the closest prompt, so common things need their own word "
+        "(without 'fridge' and 'painting', myRoom2's fridge was a door and its "
+        "painting a window).",
+    )
+    frames: int = Field(60, ge=1, description="Filmed frames segmented, spread evenly.")
+    image_scale: float = Field(
+        0.5,
+        gt=0,
+        le=1,
+        description="Frames are segmented at this fraction of their size.",
+    )
+    box_threshold: float = Field(0.3, gt=0, lt=1)
+    text_threshold: float = Field(0.25, gt=0, lt=1)
+    min_opacity: float = Field(
+        0.1, ge=0, le=1, description="More transparent Gaussians get no label."
+    )
+    depth_cell: int = Field(
+        4, ge=1, description="Depth test resolution: one cell per N x N mask pixels."
+    )
+    depth_tolerance: float = Field(
+        0.05,
+        gt=0,
+        description="A Gaussian is visible if at most this fraction farther than "
+        "the nearest opaque one in its cell.",
+    )
+    min_votes: int = Field(
+        3, ge=1, description="The winning class needs this many votes."
+    )
+    min_agreement: float = Field(
+        0.5,
+        gt=0,
+        le=1,
+        description="... and this share of the views that named a class there.",
+    )
+    spread_distance_m: float = Field(
+        0.05,
+        ge=0,
+        description="Unlabelled Gaussians (e.g. too transparent to vote) take the "
+        "label of the nearest labelled one within this distance.",
+    )
+    plane_votes: int = Field(
+        3,
+        ge=0,
+        description="Extra votes for floor / ceiling / wall to Gaussians on those "
+        "planes (scene_frame.json); walls only where door and window masks are rare.",
+    )
+    cluster_distance_m: float = Field(
+        0.08, gt=0, description="Gaussians closer than this join the same object."
+    )
+    min_object_gaussians: int = Field(
+        100, ge=1, description="Smaller groups are not reported as objects."
+    )
+    floor_contact_m: float = Field(
+        0.1,
+        ge=0,
+        description="An object touches the floor if its bottom is this close.",
+    )
+
+
 class EditConfig(_Section):
     frame: FrameConfig = Field(default_factory=FrameConfig)
     scale: ScaleConfig = Field(default_factory=ScaleConfig)
+    label: LabelConfig = Field(default_factory=LabelConfig)
 
 
 def load_edit_config(overrides: dict[str, Any] | None = None) -> EditConfig:

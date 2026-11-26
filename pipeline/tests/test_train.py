@@ -58,6 +58,7 @@ def test_examples_dir_from_environment(tmp_path, monkeypatch):
 @pytest.mark.gpu
 def test_gpu_environment_is_detected():
     """Smoke test on a GPU machine: torch sees CUDA and gsplat imports."""
+    pytest.importorskip("gsplat")  # a CUDA laptop without gsplat (edit-ml) is not one
     from colibrimo_pipeline.utils.versions import gpu_env_versions
 
     info = gpu_env_versions()

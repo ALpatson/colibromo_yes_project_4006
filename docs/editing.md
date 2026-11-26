@@ -7,7 +7,7 @@ anything in 3D (decision D-027). This is Stage 3 research (PRD §10) started ear
 | Phase | Command | Status |
 |---|---|---|
 | A. Geometry: up, floor, walls, ceiling, metric scale, previews | `cpipe edit prepare` | done |
-| B. Labels for every Gaussian (text-prompted segmentation, voting) | `cpipe edit label` | planned |
+| B. Labels for every Gaussian (text-prompted segmentation, voting) | `cpipe edit label` | done |
 | C. Edits: recolor, remove, clear, insert, swap | `cpipe edit recolor ...` | planned |
 | D. Before/after in the viewer | | planned |
 
@@ -17,8 +17,45 @@ Everything is written under the run folder's `edits/`. The run's `scene.ply` and
 ```
 data/runs/<room>/edits/
 ├── scene_frame.json      up, floor, walls, ceiling, scale, floor-frame transform (prepare)
-└── checks/prepare/       floor_plan.png + filmed frame | CPU preview | fitted planes
+├── labels.npy            per Gaussian: class, confidence, views, object id (label)
+├── objects.json          classes, counts, objects with boxes in metres (label)
+├── masks/<frame>.npz     cached segmentation of each frame (label)
+└── checks/prepare/, checks/label/   check images
 ```
+
+## Phase B: `cpipe edit label`
+
+Needs an NVIDIA GPU (4 GB is enough) and the optional packages:
+
+```bash
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+pip install -e "pipeline[edit-ml]"
+cpipe edit label --run data/runs/myRoom2                       # ~5 min for 60 frames
+cpipe edit label --run ... --classes "wall,floor,table,chair" --frames 40
+```
+
+It runs `prepare` first if needed, segments the frames with Grounding DINO tiny + SAM 2.1
+small (the models download once, about 1 GB, into the Hugging Face cache), then gives every
+Gaussian a class by voting across frames, and splits furniture into objects (D-029).
+Changing the classes or thresholds re-segments; other settings only redo the voting.
+
+**Classes** (`--classes`, setting `label.classes`): the detector names everything with the
+closest word in the list, so give common things their own word. The defaults: wall, floor,
+ceiling, door, window, table, chair, sofa, bed, stove, cabinet, countertop, objects on table,
+fridge, painting.
+
+**`objects.json`**, per object: `id`, `class`, `instance` (1 = largest of its class),
+`num_gaussians`, `confidence` (mean agreement), `size` [length, depth, height], `yaw_deg`,
+`bottom` / `top` above the floor, `touches_floor`, `centre_floor_frame`, `centre_scene`, and
+`unit` (`m`, or `units` when the room has no metric scale). Also the Gaussians per class and
+the number left unknown.
+
+**Check images** (`edits/checks/label/`): the filmed frame, its segmentation, and the splat
+coloured by class (grey = unknown), with `legend.png`.
+
+**Limits:** the detector confuses similar things (a free-standing table as "countertop"); a
+thin object can split into several (table legs); 10-15% of Gaussians stay unknown. Edits check
+confidence and sizes before acting.
 
 ## Phase A: `cpipe edit prepare`
 

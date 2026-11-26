@@ -123,23 +123,33 @@ def build_parser() -> argparse.ArgumentParser:
         help="Fit gravity, floor, walls, ceiling and metric scale "
         "(edits/scene_frame.json) and make check images.",
     )
-    prepare.add_argument("--run", required=True, type=Path, help="Run folder.")
-    prepare.add_argument(
-        "--force", action="store_true", help="Redo it even if up to date."
+    label = edit_sub.add_parser(
+        "label",
+        help="A class for every Gaussian and the room's objects (edits/labels.npy, "
+        "edits/objects.json); needs a GPU and the edit-ml extra.",
     )
-    prepare.add_argument(
-        "--views",
-        type=int,
-        default=4,
-        help="Filmed frames rendered as checks (default 4).",
+    label.add_argument(
+        "--classes", help='Comma-separated text prompts, e.g. "wall,floor,table,chair".'
     )
-    prepare.add_argument(
-        "--set",
-        action="append",
-        default=[],
-        metavar="KEY=VALUE",
-        help="Override an edit setting, e.g. --set scale.heights_m.middle=1.5.",
-    )
+    label.add_argument("--frames", type=int, help="Frames to segment (default 60).")
+    for command in (prepare, label):
+        command.add_argument("--run", required=True, type=Path, help="Run folder.")
+        command.add_argument(
+            "--force", action="store_true", help="Redo it even if up to date."
+        )
+        command.add_argument(
+            "--views",
+            type=int,
+            default=4,
+            help="Filmed frames rendered as checks (default 4).",
+        )
+        command.add_argument(
+            "--set",
+            action="append",
+            default=[],
+            metavar="KEY=VALUE",
+            help="Override an edit setting, e.g. --set scale.heights_m.middle=1.5.",
+        )
 
     ui = sub.add_parser(
         "ui",
@@ -213,7 +223,29 @@ def _edit(args: argparse.Namespace) -> int:
     from colibrimo_pipeline.edit.prepare import prepare
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    config = load_edit_config(parse_set_overrides(args.set))
+    overrides = parse_set_overrides(args.set)
+    if args.edit_command == "label":
+        if args.classes:
+            classes = [c.strip() for c in args.classes.split(",") if c.strip()]
+            overrides = deep_merge(overrides, {"label": {"classes": classes}})
+        if args.frames:
+            overrides = deep_merge(overrides, {"label": {"frames": args.frames}})
+        from colibrimo_pipeline.edit.labels import label
+
+        summary = label(args.run, load_edit_config(overrides), args.force, args.views)
+        print(f"Unknown Gaussians: {summary['unknown']}")
+        print("Gaussians per class:", summary["gaussians_per_class"])
+        for obj in summary["objects"]:
+            size = " x ".join(f"{v:.2f}" for v in obj["size"])
+            print(
+                f"  #{obj['id']} {obj['class']} {obj['instance']}: {size} {obj['unit']}, "
+                f"confidence {obj['confidence']}, on floor: {obj['touches_floor']}"
+            )
+        print(
+            f"Written: {args.run / 'edits' / 'objects.json'}; checks in edits/checks/label/"
+        )
+        return 0
+    config = load_edit_config(overrides)
     frame = prepare(args.run, config, force=args.force, views=args.views)
     scale = frame["scale"]
     print(

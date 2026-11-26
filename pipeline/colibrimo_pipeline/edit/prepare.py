@@ -50,7 +50,7 @@ def prepare(
     """Fit the frame (or reuse it), write ``edits/scene_frame.json`` and check images."""
     run_dir = Path(run_dir)
     require_run(run_dir)
-    settings = config.model_dump(mode="json")
+    settings = config.model_dump(mode="json", include={"frame", "scale"})
     key = fingerprint(run_dir, settings)
     path = edits_dir(run_dir) / "scene_frame.json"
     existing = read_json(path)

@@ -2,6 +2,13 @@
 
 One entry per PRD step (newest first). Dates are YYYY-MM-DD.
 
+## 2026-11-26 · Stage 3: scene editing, Phase B labels
+
+- `cpipe edit label --run <run>`: segments 60 filmed frames on the laptop's GPU (Grounding DINO tiny + SAM 2.1 small, cached), gives every Gaussian a class by depth-tested voting across frames plus the Phase A planes, spreads labels to Gaussians too transparent to vote, and splits furniture into objects with boxes in metres: `edits/labels.npy`, `edits/objects.json`, check images (D-029).
+- Optional extras `edit` (scipy) and `edit-ml` (transformers, torchvision; CUDA torch from the PyTorch index). scipy joins the dev extra for CI.
+- myRoom2: 14% of Gaussians unknown; the detector needs its own word for common things (fridge, painting).
+- Mobile app: a video filmed in the app keeps its room and height in its file name and returns to its row by itself.
+
 ## 2026-11-25 · Stage 3 (early start): scene editing, Phase A geometry
 
 - `cpipe edit prepare --run <run>`: up, floor, walls (and unit fronts), ceiling and metric scale with a confidence, fitted to the splat; `edits/scene_frame.json` with a floor-frame transform (not applied to scene.ply), and check images (floor plan; filmed frame | CPU preview | fitted planes). Run files are only read (D-027, D-028, `docs/editing.md`).
