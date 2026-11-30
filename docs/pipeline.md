@@ -200,7 +200,8 @@ training, Brush's step and splat count. If a step fails, its error appears with 
 button (finished steps are skipped). At the end it shows the training time, splats and file
 size, and **Open in viewer** copies `scene.ply` + `cameras.json` to the viewer's
 `public/runs/<room>/` and opens `http://localhost:5173/?run=runs/<room>` (start the viewer
-with `npm run dev` first).
+with `npm run dev` first). Card **4. Renovate** (experiment) renovates the trained room from a
+text and trains the renovated scene: see [renovation.md](renovation.md).
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -386,6 +387,7 @@ other things, that a 5 s video fails at `validate` and a static shot fails at `e
 | `test_brush.py` | Brush command line (v0.3.0 flags), GPU adapter/progress parsing, moving unused COLMAP models (incl. old layout), the coordinate check, PLY/points readers |
 | `test_cameras.py` | `cameras.json`: COLMAP readers, quaternions, identity and gsplat transforms |
 | `test_colab.py`, `test_ui_colab.py` | continuing a run without its videos, gsplat's coordinate check (fake trainer), `cpipe check`, the Colab zip (contents), result zip round trip, refused imports, `cpipe ui` Colab buttons |
+| `test_renovate.py` | renovation (fake image editor, no Google calls): API key, request/answer of the Gemini call, quota error, view check, preview, every frame with dropped and retried frames, `cpipe ui` renovation jobs and routes, before/after copy to the viewer |
 
 Not covered by automated tests (needs the real tools; checked by hand on myRoom2, see
 decisions D-011 to D-015): a full COLMAP run, Brush training. gsplat training on Colab with the

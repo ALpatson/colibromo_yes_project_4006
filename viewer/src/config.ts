@@ -42,11 +42,13 @@ export interface Hotspot {
 export interface SceneConfig {
   splats: {
     before: string;
+    /** Renovated version, trained on the same camera poses (same coordinates). */
     after?: string;
   };
   /**
    * A pipeline run folder (inside public/), e.g. "runs/myRoom2": uses its
    * scene.ply and cameras.json. Can also be given in the URL: ?run=runs/myRoom2
+   * The renovated scene's folder is given with ?after=runs/myRoom2/after.
    */
   run?: string;
   /**
@@ -119,7 +121,10 @@ export async function loadConfig(): Promise<SceneConfig> {
  * don't fit a different run, so they are dropped when the URL switches runs.
  */
 function applyRun(config: SceneConfig): SceneConfig {
-  const fromUrl = new URLSearchParams(window.location.search).get("run");
+  const params = new URLSearchParams(window.location.search);
+  const after = params.get("after")?.replace(/\/+$/, "");
+  if (after) config.splats = { ...config.splats, after: `${after}/scene.ply` };
+  const fromUrl = params.get("run");
   const run = (fromUrl ?? config.run)?.replace(/\/+$/, "");
   if (!run) return config;
   if (fromUrl && fromUrl.replace(/\/+$/, "") !== config.run?.replace(/\/+$/, "")) {

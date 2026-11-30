@@ -17,7 +17,13 @@ Routes::
     POST /api/continue-partial   {"room"} (resume with a partial room, D-019)
     POST /api/export-colab       {"room"} -> zip path and size (D-020)
     POST /api/label              {"room", "file", "label": "bottom"|"middle"|"up"|""}
-    POST /api/open-viewer        {"room"} -> {"url"}
+    POST /api/open-viewer        {"room", "after": with the renovated scene} -> {"url"}
+
+Renovation (experiment, D-031)::
+
+    POST /api/renovate-preview   {"room", "text", "frame"} renovate one frame
+    POST /api/renovate           {"room"} every frame, then train the "after" scene
+    GET  /api/renovation-image?room=&which=before|after&frame=NAME
 """
 
 from __future__ import annotations
@@ -46,6 +52,8 @@ from colibrimo_pipeline.ui.jobs import (
     list_videos,
     read_labels,
     read_progress,
+    read_renovation,
+    renovation_image,
     save_upload,
     set_label,
     video_details,
@@ -86,6 +94,7 @@ class App:
         data: dict[str, Any] = {
             "running": runner.running,
             "running_room": runner.room if runner.running else None,
+            "running_task": runner.task if runner.running else None,
             "rooms": list_rooms(runner.data_dir),
             "presets": PRESETS,
             "trainer": runner.overrides.get("train", {}).get("trainer", "gsplat"),
@@ -112,6 +121,7 @@ class App:
                 "progress": read_progress(runner.run_dir(room)),
                 "error": runner.errors.get(room),
                 "colab_export": runner.colab_export_info(room),
+                "renovation": read_renovation(runner.run_dir(room)),
             }
         return data
 
@@ -189,6 +199,16 @@ class Handler(BaseHTTPRequestHandler):
                 state = self.app.state(self._query().get("room"))
                 state["viewer_running"] = self.app.viewer_running()
                 self._json(state)
+            elif route == "/api/renovation-image":
+                query = self._query()
+                room = clean_room_name(query.get("room", ""))
+                path = renovation_image(
+                    self.app.runner.run_dir(room),
+                    query.get("which", ""),
+                    query.get("frame", ""),
+                )
+                kind = "image/png" if path.suffix == ".png" else "image/jpeg"
+                self._send(HTTPStatus.OK, path.read_bytes(), kind)
             else:
                 self._error("Not found.", HTTPStatus.NOT_FOUND)
 
@@ -281,8 +301,23 @@ class Handler(BaseHTTPRequestHandler):
                         "No viewer folder configured (cpipe ui --viewer DIR)."
                     )
                 room = clean_room_name(str(body.get("room", "")))
-                url = copy_to_viewer(runner.run_dir(room), self.app.viewer_dir, room)
+                url = copy_to_viewer(
+                    runner.run_dir(room),
+                    self.app.viewer_dir,
+                    room,
+                    after=body.get("after") is True,
+                )
                 self._json({"url": url, "viewer_running": viewer_running()})
+            elif route == "/api/renovate-preview":
+                runner.renovation_preview(
+                    str(body.get("room", "")),
+                    str(body.get("text", "")),
+                    str(body.get("frame") or "") or None,
+                )
+                self._json({"started": True})
+            elif route == "/api/renovate":
+                runner.renovate(str(body.get("room", "")))
+                self._json({"started": True})
             else:
                 self._error("Not found.", HTTPStatus.NOT_FOUND)
 

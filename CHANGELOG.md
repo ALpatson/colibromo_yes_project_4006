@@ -2,6 +2,13 @@
 
 One entry per PRD step (newest first). Dates are YYYY-MM-DD.
 
+## 2026-10-29 · Renovation experiment (early, outside the Stage 1 steps)
+
+- `cpipe renovate` and card **4. Renovate** in `cpipe ui`: describe a renovation, preview it on one view, then renovate every frame with Google's Gemini image model (the preview is the reference for the others), drop the frames whose view changed, and train the renovated scene on the same camera poses into `runs/<room>/after/` (D-031, `docs/renovation.md`).
+- Viewer: **Before / After** switch (and **B** key) when opened with `?after=runs/<room>/after`; *Open before / after in viewer* in `cpipe ui`.
+- PRD: note in §2.2 that renovation started early as an experiment. `.env.example`: `GEMINI_API_KEY`.
+- 250 CPU tests (fake image editor, no Google calls). Checked by hand: one real preview through `cpipe ui` on Room4. Not yet run through the page end to end: the whole-room renovation and its training.
+
 ## 2026-10-26 · Step 2: quality against training time
 
 - `train.checkpoint_steps` (gsplat): one run also saves and scores the splat at earlier steps, with the training time and peak GPU memory at each (D-023). The final splat records `gpu_peak_mem_gb` (PRD R2.2).
