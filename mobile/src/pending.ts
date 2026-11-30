@@ -51,9 +51,14 @@ export async function keepFilmed(sceneId: string, uri: string, label: LocalVideo
   await savePending(sceneId, [...videos.filter((v) => v.label !== label), video]);
 }
 
-/** After a successful upload: free the space of a video filmed in the app. */
+/**
+ * After a successful upload: free the space of the app's own copy, a video filmed
+ * in the app or the copy the video picker makes in the cache (left there, it would
+ * show up as "filmed in the app, not uploaded").
+ */
 export function forgetUploaded(video: LocalVideo) {
-  if (!video.uri.startsWith(filmedDir().uri)) return; // gallery videos are the user's
+  const own = [filmedDir().uri, Paths.cache.uri];
+  if (!own.some((dir) => video.uri.startsWith(dir))) return; // the user's own files stay
   try {
     new File(video.uri).delete();
   } catch {
