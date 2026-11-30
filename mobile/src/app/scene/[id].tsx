@@ -1,21 +1,14 @@
-import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import * as ImagePicker from "expo-image-picker";
 import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { api, type Job, type Label, LABELS, type SceneDetail, statusLabel } from "@/api";
-import {
-  type FilmedVideo,
-  findUnassigned,
-  forgetUploaded,
-  loadPending,
-  savePending,
-} from "@/pending";
+import { type FilmedVideo, findUnassigned, loadPending, savePending } from "@/pending";
 import { Spacing, type Palette } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { loadServer } from "@/settings";
-import { type LocalVideo, uploadVideo } from "@/upload";
+import { type LocalVideo, uploadRoom, useUpload } from "@/upload";
 
 const STEP_NAMES: Record<string, string> = {
   validate: "Checking the videos",
@@ -27,8 +20,6 @@ const STEP_NAMES: Record<string, string> = {
 
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(0)} MB`;
 
-type Upload = { label: Label; sent: number; total: number };
-
 /**
  * One room (PRD R6.2-3 to 6): its three videos (film or choose, then upload),
  * the processing on the laptop, and the button to open it in 3D.
@@ -38,11 +29,11 @@ export default function SceneScreen() {
   const theme = useTheme();
   const [scene, setScene] = useState<SceneDetail | null>(null);
   const [local, setLocalState] = useState<LocalVideo[]>([]);
-  const [upload, setUpload] = useState<Upload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showTips, setShowTips] = useState(false);
   const [unassigned, setUnassigned] = useState<FilmedVideo[]>([]);
-  const cancelUpload = useRef<(() => void) | null>(null);
+  const anyUpload = useUpload(); // runs on even when this screen is closed
+  const upload = anyUpload?.sceneId === id ? anyUpload : null;
 
   // Videos waiting to be uploaded, saved on the phone at every change.
   const setLocal = useCallback(
@@ -83,7 +74,12 @@ export default function SceneScreen() {
     return () => clearInterval(timer);
   }, [running, refresh]);
 
-  useEffect(() => () => cancelUpload.current?.(), []);
+  // Each time a video is done (or the upload ends): show what the laptop now has.
+  const uploadingLabel = upload?.label;
+  useEffect(() => {
+    loadPending(id).then(setLocalState);
+    refresh();
+  }, [uploadingLabel, id, refresh]);
 
   async function choose(label: Label) {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -109,35 +105,16 @@ export default function SceneScreen() {
     const server = await loadServer();
     if (!server) return;
     setError(null);
-    await activateKeepAwakeAsync("upload"); // the screen must not sleep during the upload
     try {
-      for (const video of LABELS.map((l) => local.find((v) => v.label === l)).filter(
-        (v): v is LocalVideo => !!v,
-      )) {
-        const task = uploadVideo(server, id, video, (sent, total) =>
-          setUpload({ label: video.label, sent, total }),
-        );
-        cancelUpload.current = task.cancel;
-        setUpload({ label: video.label, sent: 0, total: video.size ?? 0 });
-        await task.done(); // throws unless the laptop has the whole video
-        setLocal((videos) => videos.filter((v) => v !== video));
-        forgetUploaded(video);
-      }
-      setUpload(null);
-      await api.startJob(server, id);
-      await refresh();
+      await uploadRoom(server, id); // keeps going if this screen is closed
     } catch (err) {
-      setUpload(null);
-      await refresh(); // show what did reach the laptop
       setError(
         `${String(err instanceof Error ? err.message : err)} Check the phone is still on the ` +
           "laptop's Wi-Fi (not mobile data), then tap the button again: videos already on " +
           "the laptop are not sent twice.",
       );
-    } finally {
-      cancelUpload.current = null;
-      deactivateKeepAwake("upload");
     }
+    await refresh(); // show what did reach the laptop
   }
 
   if (!scene) {
@@ -154,7 +131,7 @@ export default function SceneScreen() {
 
   const onLaptop = (label: Label) => scene.videos.find((v) => v.label === label);
   const hasMiddle = !!onLaptop("middle") || local.some((v) => v.label === "middle");
-  const busy = !!upload || running;
+  const busy = !!anyUpload || running; // one upload at a time, whichever room
   const canStart =
     !busy &&
     hasMiddle &&
@@ -256,7 +233,13 @@ export default function SceneScreen() {
       )}
       {upload && (
         <Text style={{ color: theme.textSecondary, textAlign: "center" }}>
-          Keep the app open until the upload finishes.
+          You can leave this screen: the upload goes on, and the processing starts when it ends. On
+          an iPhone, keep the app open to send all three videos without a pause.
+        </Text>
+      )}
+      {anyUpload && !upload && (
+        <Text style={{ color: theme.warning }}>
+          Another room is uploading; this one can upload once it has finished.
         </Text>
       )}
       {!hasMiddle && local.length > 0 && (
