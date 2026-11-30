@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import type { Label } from "@/api";
+import { type Label, TOP_DOWN } from "@/api";
 import { keepFilmed } from "@/pending";
 import { Spacing } from "@/constants/theme";
 
@@ -115,8 +115,17 @@ export default function CaptureScreen() {
         onCameraReady={() => setReady(true)}
       />
       <View style={[styles.top, { paddingTop: insets.top + Spacing.two }]}>
-        <Text style={styles.title}>{label} video</Text>
-        <Text style={styles.text}>{HINTS[label]}</Text>
+        <View style={styles.where}>
+          <View style={styles.miniRule}>
+            {TOP_DOWN.map((l) => (
+              <View key={l} style={l === label ? styles.miniOn : styles.miniTick} />
+            ))}
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.title}>{label}</Text>
+            <Text style={styles.hintText}>{HINTS[label]}</Text>
+          </View>
+        </View>
         {!recording && (
           <Text style={styles.small}>
             Hold the phone the same way for all three videos (landscape recommended). Walk slowly
@@ -183,6 +192,17 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(0,0,0,0.45)",
   },
   title: { color: "#fff", fontSize: 20, fontWeight: "700", textTransform: "capitalize" },
+  where: { flexDirection: "row", alignItems: "center", gap: Spacing.three },
+  miniRule: {
+    height: 64,
+    borderLeftWidth: 2,
+    borderColor: "#fff",
+    justifyContent: "space-between",
+    paddingVertical: 2,
+  },
+  miniTick: { width: 12, height: 3, backgroundColor: "rgba(255,255,255,0.55)" },
+  miniOn: { width: 18, height: 5, backgroundColor: "#C8935A" }, // oak: the height being filmed
+  hintText: { color: "#fff", fontSize: 15 },
   text: { color: "#fff", fontSize: 16, textAlign: "center" },
   small: { color: "#ddd", fontSize: 14, textAlign: "center", paddingHorizontal: Spacing.three },
   timer: { color: "#fff", fontSize: 18, fontVariant: ["tabular-nums"] },

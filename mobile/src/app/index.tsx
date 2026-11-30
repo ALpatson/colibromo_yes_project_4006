@@ -1,16 +1,22 @@
-import { router, Stack, useFocusEffect } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, type SceneSummary, statusLabel } from "@/api";
+import { api, type Label, type SceneSummary } from "@/api";
+import { MiniHeights } from "@/components/mini-heights";
 import { Spacing, type Palette } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
+import { loadPending } from "@/pending";
 import { loadServer } from "@/settings";
 
-/** Home (PRD R6.2-1): the rooms on the laptop and their status. */
+type Row = SceneSummary & { filmed: Label[] };
+
+/** Home (PRD R6.2-1): the rooms on the laptop, each with its three heights and status. */
 export default function RoomsScreen() {
   const theme = useTheme();
-  const [scenes, setScenes] = useState<SceneSummary[]>([]);
+  const insets = useSafeAreaInsets();
+  const [rooms, setRooms] = useState<Row[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [needsServer, setNeedsServer] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -21,7 +27,15 @@ export default function RoomsScreen() {
       const server = await loadServer();
       setNeedsServer(!server);
       if (!server) return;
-      setScenes(await api.scenes(server));
+      const scenes = await api.scenes(server);
+      // A height counts as filmed when it is on the laptop or waiting on this phone.
+      const waiting = await Promise.all(scenes.map((s) => loadPending(s.id)));
+      setRooms(
+        scenes.map((s, i) => ({
+          ...s,
+          filmed: [...new Set([...s.heights, ...waiting[i].map((v) => v.label)])],
+        })),
+      );
       setError(null);
     } catch (err) {
       setError(String(err instanceof Error ? err.message : err));
@@ -30,78 +44,108 @@ export default function RoomsScreen() {
     }
   }, []);
 
-  // Also after coming back from the settings or the viewer.
+  // Also after coming back from the settings, a room or the viewer.
   useFocusEffect(
     useCallback(() => {
       refresh();
     }, [refresh]),
   );
 
+  const connected = !needsServer && !error;
   return (
-    <View style={{ flex: 1, backgroundColor: theme.background }}>
-      <Stack.Screen
-        options={{
-          headerLeft: () => (
-            <Pressable onPress={() => router.push("/settings")} hitSlop={12}>
-              <Text style={{ color: theme.accent, fontSize: 17 }}>Laptop</Text>
-            </Pressable>
-          ),
-          headerRight: () =>
-            needsServer ? undefined : (
-              <Pressable onPress={() => router.push("/new")} hitSlop={12}>
-                <Text style={{ color: theme.accent, fontSize: 17, fontWeight: "600" }}>
-                  + New room
-                </Text>
-              </Pressable>
-            ),
-        }}
-      />
+    <View style={{ flex: 1, backgroundColor: theme.background, paddingTop: insets.top }}>
       <FlatList
-        data={scenes}
+        data={rooms}
         keyExtractor={(s) => s.id}
         contentContainerStyle={styles.list}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
         ListHeaderComponent={
-          error ? <Text style={[styles.error, { color: theme.danger }]}>{error}</Text> : undefined
+          <View style={styles.header}>
+            <Pressable
+              onPress={() => router.push("/settings")}
+              hitSlop={12}
+              style={styles.chip}
+              accessibilityRole="button"
+            >
+              <View
+                style={[
+                  styles.dot,
+                  { backgroundColor: connected ? theme.success : theme.textSecondary },
+                ]}
+              />
+              <Text style={{ color: theme.text, fontSize: 13 }}>
+                {connected ? "Laptop connected" : "Not connected"}
+              </Text>
+            </Pressable>
+            <Text style={[styles.title, { color: theme.text }]}>Rooms</Text>
+            <Text style={[styles.sub, { color: theme.textSecondary }]}>
+              Filmed rooms, turned into 3D on your laptop.
+            </Text>
+            {error && <Text style={[styles.error, { color: theme.danger }]}>{error}</Text>}
+          </View>
         }
         ListEmptyComponent={
           refreshing ? undefined : (
             <Empty theme={theme} needsServer={needsServer} hasError={!!error} />
           )
         }
-        renderItem={({ item }) => <SceneRow scene={item} theme={theme} />}
+        renderItem={({ item }) => <RoomRow room={item} theme={theme} />}
       />
+      <View style={[styles.footer, { paddingBottom: insets.bottom + Spacing.three }]}>
+        <Pressable
+          style={({ pressed }) => [
+            styles.primary,
+            { backgroundColor: theme.accent, opacity: pressed ? 0.85 : 1 },
+          ]}
+          onPress={() => router.push(needsServer ? "/settings" : "/new")}
+        >
+          <Text style={[styles.primaryText, { color: theme.accentText }]}>
+            {needsServer ? "Connect to the laptop" : "Scan a new room"}
+          </Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
 
-function SceneRow({ scene, theme }: { scene: SceneSummary; theme: Palette }) {
-  const colour =
-    scene.status === "succeeded"
-      ? theme.accent
-      : scene.status === "failed"
-        ? theme.danger
-        : scene.status === "running"
-          ? theme.warning
-          : theme.textSecondary;
+function RoomRow({ room, theme }: { room: Row; theme: Palette }) {
+  const { text, colour } = describe(room, theme);
   return (
     <Pressable
-      onPress={() => router.push({ pathname: "/scene/[id]", params: { id: scene.id } })}
+      onPress={() => router.push({ pathname: "/scene/[id]", params: { id: room.id } })}
       style={({ pressed }) => [
         styles.row,
-        { backgroundColor: theme.backgroundElement, opacity: pressed ? 0.7 : 1 },
+        { borderColor: theme.border, opacity: pressed ? 0.6 : 1 },
       ]}
     >
+      <MiniHeights filmed={room.filmed} theme={theme} />
       <View style={{ flex: 1, gap: 2 }}>
-        <Text style={[styles.name, { color: theme.text }]}>{scene.name.replace(/_/g, " ")}</Text>
-        <Text style={{ color: theme.textSecondary }}>
-          {scene.videos} video{scene.videos === 1 ? "" : "s"}
+        <Text style={[styles.name, { color: theme.text }]}>{room.name.replace(/_/g, " ")}</Text>
+        <Text style={{ color: colour, fontSize: 14, fontWeight: room.ready ? "600" : "400" }}>
+          {text}
         </Text>
       </View>
-      <Text style={{ color: colour, fontWeight: "600" }}>{statusLabel[scene.status]}</Text>
       <Text style={[styles.chevron, { color: theme.textSecondary }]}>›</Text>
     </Pressable>
   );
+}
+
+/** What the room's row says: the next thing to know or do. */
+function describe(room: Row, theme: Palette): { text: string; colour: string } {
+  switch (room.status) {
+    case "succeeded":
+      return { text: "Ready to walk through", colour: theme.accent };
+    case "running":
+      return { text: "Building the 3D room…", colour: theme.textSecondary };
+    case "failed":
+      return { text: "Failed: open to see why", colour: theme.danger };
+    case "waiting_for_colab":
+      return { text: "Waiting for Colab", colour: theme.warning };
+    case "stopped":
+      return { text: "Stopped: open to start again", colour: theme.warning };
+    default:
+      return { text: `${room.filmed.length} of 3 heights filmed`, colour: theme.textSecondary };
+  }
 }
 
 function Empty({
@@ -114,39 +158,54 @@ function Empty({
   hasError: boolean;
 }) {
   if (hasError) return null;
+  const steps = needsServer
+    ? [
+        "On the laptop, run cpipe ui --phone.",
+        "Tap Connect to the laptop, then enter the address and code it shows.",
+      ]
+    : [
+        "Film the room at three heights, walking slowly along the walls.",
+        "Send the videos to the laptop; it builds the 3D room.",
+        "Walk through the room on your phone.",
+      ];
   return (
     <View style={styles.empty}>
-      <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
-        {needsServer
-          ? "Connect to the laptop that runs the pipeline to see its rooms."
-          : "No rooms on the laptop yet. Tap + New room to scan one."}
+      <Text style={[styles.emptyTitle, { color: theme.text }]}>
+        {needsServer ? "Connect to your laptop first" : "No rooms yet"}
       </Text>
-      {needsServer && (
-        <Pressable
-          style={[styles.button, { backgroundColor: theme.accent }]}
-          onPress={() => router.push("/settings")}
-        >
-          <Text style={[styles.buttonText, { color: theme.accentText }]}>Connect</Text>
-        </Pressable>
-      )}
+      {steps.map((step, i) => (
+        <View key={step} style={styles.step}>
+          <Text style={[styles.stepNumber, { color: theme.accent }]}>{i + 1}</Text>
+          <Text style={[styles.stepText, { color: theme.textSecondary }]}>{step}</Text>
+        </View>
+      ))}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  list: { padding: Spacing.three, gap: Spacing.two, flexGrow: 1 },
+  list: { paddingHorizontal: 22, paddingBottom: 120, flexGrow: 1 },
+  header: { paddingTop: Spacing.two, paddingBottom: Spacing.three },
+  chip: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-end" },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  title: { fontSize: 34, fontWeight: "800", letterSpacing: -0.5, marginTop: Spacing.one },
+  sub: { fontSize: 15, marginTop: 2 },
+  error: { fontSize: 15, marginTop: Spacing.three, lineHeight: 21 },
   row: {
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.three,
-    padding: Spacing.three,
-    borderRadius: 12,
+    gap: 14,
+    paddingVertical: Spacing.three,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   name: { fontSize: 17, fontWeight: "600" },
-  chevron: { fontSize: 24, marginLeft: -Spacing.two },
-  error: { marginBottom: Spacing.two, fontSize: 15 },
-  empty: { flex: 1, alignItems: "center", justifyContent: "center", gap: Spacing.three },
-  emptyText: { fontSize: 16, textAlign: "center", paddingHorizontal: Spacing.four },
-  button: { borderRadius: 10, paddingVertical: 12, paddingHorizontal: Spacing.five },
-  buttonText: { fontSize: 17, fontWeight: "600" },
+  chevron: { fontSize: 24 },
+  empty: { paddingTop: Spacing.four, gap: Spacing.three },
+  emptyTitle: { fontSize: 20, fontWeight: "700" },
+  step: { flexDirection: "row", gap: Spacing.three, alignItems: "flex-start" },
+  stepNumber: { fontSize: 17, fontWeight: "800", width: 16 },
+  stepText: { fontSize: 16, lineHeight: 22, flex: 1 },
+  footer: { position: "absolute", left: 22, right: 22, bottom: 0 },
+  primary: { borderRadius: 14, paddingVertical: 16, alignItems: "center" },
+  primaryText: { fontSize: 17, fontWeight: "700" },
 });

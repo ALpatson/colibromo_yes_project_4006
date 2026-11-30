@@ -157,6 +157,10 @@ def scene_summary(runner: Runner, room: str) -> dict[str, Any]:
         "name": room,
         "updated_at": max(mtimes, default=0.0),
         "videos": len(list_videos(runner.uploads_dir, room)),
+        # Heights on the laptop, for the app's three marks per room.
+        "heights": sorted(
+            {label for label in read_labels(runner.uploads_dir, room).values() if label}
+        ),
         "status": job["status"],
         "ready": job["status"] == "succeeded",
     }

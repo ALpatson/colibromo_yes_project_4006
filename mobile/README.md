@@ -11,6 +11,8 @@ Expo SDK 58 + TypeScript + Expo Router, run in **Expo Go** (no native build need
 | Laptop connection: address + pairing code | `src/app/settings.tsx` | R6.3 |
 | 3D room: the web viewer full screen (WebView) | `src/app/viewer/[id].tsx` | 7 |
 
+Look: colours of a renovation site (plaster, graphite, chalk-line blue, oak; `src/constants/theme.ts`, light and dark), and the three filming heights drawn as a measuring rule: on the room screen, the filming screen, and as three marks per room in the rooms list (`src/components/mini-heights.tsx`).
+
 Everything uses modules included in Expo Go (D-026). The upload runs outside the screens (`uploadRoom` in `src/upload.ts`): leaving the room's screen does not stop it, and the processing starts on the laptop when it ends. Not done yet: resuming an upload after the app was closed (tapping the button again sends only the videos the laptop does not have), exposure/focus lock while filming.
 
 ## Run it

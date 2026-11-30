@@ -2,8 +2,9 @@ import * as ImagePicker from "expo-image-picker";
 import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, type Job, type Label, LABELS, type SceneDetail, statusLabel } from "@/api";
+import { api, type Job, type Label, type SceneDetail, statusLabel, TOP_DOWN } from "@/api";
 import { type FilmedVideo, findUnassigned, loadPending, savePending } from "@/pending";
 import { Spacing, type Palette } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
@@ -18,15 +19,23 @@ const STEP_NAMES: Record<string, string> = {
   export: "Saving the result",
 };
 
+/** How to hold the phone at each height (docs/capture-guide.md). */
+const HEIGHTS: Record<Label, { where: string; aim: string }> = {
+  up: { where: "arms raised", aim: "Aim slightly down" },
+  middle: { where: "chest height", aim: "Aim level" },
+  bottom: { where: "knee height", aim: "Aim level or slightly up" },
+};
+
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(0)} MB`;
 
 /**
- * One room (PRD R6.2-3 to 6): its three videos (film or choose, then upload),
- * the processing on the laptop, and the button to open it in 3D.
+ * One room (PRD R6.2-3 to 6): its three heights on a measuring rule (film or
+ * choose each video), the upload, the processing on the laptop, and the 3D room.
  */
 export default function SceneScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const [scene, setScene] = useState<SceneDetail | null>(null);
   const [local, setLocalState] = useState<LocalVideo[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -136,127 +145,206 @@ export default function SceneScreen() {
     !busy &&
     hasMiddle &&
     (local.length > 0 || ["none", "failed", "stopped"].includes(scene.job.status));
+  const ready = scene.job.status === "succeeded" && local.length === 0;
+  const missing = TOP_DOWN.filter((l) => !onLaptop(l) && !local.some((v) => v.label === l));
+
+  // The one line above the main button: what is going on, or what is missing.
+  const hint = upload
+    ? "You can leave this screen: the upload goes on, and the processing starts when it ends."
+    : anyUpload
+      ? "Another room is uploading; this one can upload once it has finished."
+      : !hasMiddle
+        ? "Film the middle height to send the room."
+        : missing.length && canStart
+          ? `You can send now; filming ${missing.join(" and ")} too gives a better 3D room.`
+          : null;
 
   return (
-    <ScrollView
-      style={{ backgroundColor: theme.background }}
-      contentContainerStyle={styles.content}
-    >
-      <Stack.Screen options={{ title: scene.name.replace(/_/g, " ") }} />
+    <View style={{ flex: 1, backgroundColor: theme.background }}>
+      <Stack.Screen options={{ title: "" }} />
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text style={[styles.title, { color: theme.text }]}>{scene.name.replace(/_/g, " ")}</Text>
+        <Text style={[styles.sub, { color: theme.textSecondary }]}>
+          Film slowly, all the way round, once at each height.
+        </Text>
 
-      <JobCard job={scene.job} theme={theme} sceneId={id} />
+        <JobPanel job={scene.job} theme={theme} />
 
-      <Text style={[styles.heading, { color: theme.text }]}>Videos</Text>
-      <Text style={{ color: theme.textSecondary }}>
-        One video per height, the middle one at least. Same orientation for all.
-      </Text>
-      {LABELS.map((label) => {
-        const remote = onLaptop(label);
-        const mine = local.find((v) => v.label === label);
-        const uploading = upload?.label === label ? upload : null;
-        return (
-          <View key={label} style={[styles.card, { backgroundColor: theme.backgroundElement }]}>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={[styles.label, { color: theme.text }]}>{label}</Text>
-              <Text style={{ color: theme.textSecondary }}>
-                {uploading
-                  ? `Uploading ${uploading.total ? Math.round((uploading.sent / uploading.total) * 100) : 0}%` +
-                    (uploading.total ? ` of ${mb(uploading.total)}` : "")
-                  : remote
-                    ? `On the laptop (${mb(remote.size)})`
-                    : mine
-                      ? `Ready to upload${mine.size ? ` (${mb(mine.size)})` : ""}`
-                      : "Not added"}
-              </Text>
-              {uploading && uploading.total > 0 && (
-                <Bar value={uploading.sent / uploading.total} theme={theme} />
-              )}
-            </View>
-            {!remote && !busy && (
-              <View style={styles.actions}>
-                <SmallButton
-                  title="Film"
-                  theme={theme}
-                  onPress={() => router.push({ pathname: "/capture", params: { id, label } })}
-                />
-                <SmallButton title="Choose" theme={theme} onPress={() => choose(label)} />
-              </View>
-            )}
-          </View>
-        );
-      })}
-
-      {!busy && unassigned.length > 0 && (
-        <View style={[styles.card, styles.job, { backgroundColor: theme.backgroundElement }]}>
-          <Text style={[styles.label, { color: theme.text, textTransform: "none" }]}>
-            Filmed in the app, not uploaded
-          </Text>
-          <Text style={{ color: theme.textSecondary }}>
-            Newest first. Tap the height a video was filmed at to add it to this room.
-          </Text>
-          {unassigned.map((video) => (
-            <View key={video.uri} style={styles.recover}>
-              <Text style={{ color: theme.text, flex: 1 }}>
-                {video.time ? new Date(video.time).toLocaleString() : "Unknown time"} ·{" "}
-                {mb(video.size)}
-              </Text>
-              {LABELS.filter((l) => !onLaptop(l)).map((label) => (
-                <SmallButton
-                  key={label}
-                  title={label}
-                  theme={theme}
-                  onPress={() =>
-                    setLocal((videos) => [
-                      ...videos.filter((v) => v.label !== label),
-                      { uri: video.uri, label, size: video.size },
-                    ])
-                  }
-                />
-              ))}
-            </View>
+        <View style={styles.rule}>
+          <Ruler theme={theme} />
+          {TOP_DOWN.map((label) => (
+            <Station
+              key={label}
+              label={label}
+              theme={theme}
+              remote={!!onLaptop(label)}
+              mine={local.find((v) => v.label === label)}
+              uploading={upload?.label === label ? upload : null}
+              busy={busy}
+              onFilm={() => router.push({ pathname: "/capture", params: { id, label } })}
+              onChoose={() => choose(label)}
+            />
           ))}
         </View>
-      )}
 
-      {error && <Text style={{ color: theme.danger }}>{error}</Text>}
+        {!busy && unassigned.length > 0 && (
+          <View style={[styles.panel, { backgroundColor: theme.backgroundElement }]}>
+            <Text style={[styles.panelTitle, { color: theme.text }]}>
+              Filmed in the app, not sent yet
+            </Text>
+            <Text style={{ color: theme.textSecondary }}>
+              Newest first. Tap the height a video was filmed at to add it to this room.
+            </Text>
+            {unassigned.map((video) => (
+              <View key={video.uri} style={styles.recover}>
+                <Text style={{ color: theme.text, flex: 1 }}>
+                  {video.time ? new Date(video.time).toLocaleString() : "Unknown time"},{" "}
+                  {mb(video.size)}
+                </Text>
+                {TOP_DOWN.filter((l) => !onLaptop(l)).map((label) => (
+                  <SmallButton
+                    key={label}
+                    title={label}
+                    theme={theme}
+                    onPress={() =>
+                      setLocal((videos) => [
+                        ...videos.filter((v) => v.label !== label),
+                        { uri: video.uri, label, size: video.size },
+                      ])
+                    }
+                  />
+                ))}
+              </View>
+            ))}
+          </View>
+        )}
 
-      {(local.length > 0 || canStart) && (
-        <Pressable
-          style={[styles.button, { backgroundColor: theme.accent, opacity: canStart ? 1 : 0.5 }]}
-          onPress={uploadAndStart}
-          disabled={!canStart}
-        >
-          <Text style={[styles.buttonText, { color: theme.accentText }]}>
-            {local.length ? "Upload and start processing" : "Start processing"}
+        {error && <Text style={{ color: theme.danger, lineHeight: 21 }}>{error}</Text>}
+
+        <Pressable onPress={() => setShowTips((s) => !s)} accessibilityRole="button">
+          <Text style={[styles.tipsToggle, { color: theme.accent }]}>
+            {showTips ? "Hide filming tips" : "Filming tips"}
           </Text>
         </Pressable>
-      )}
-      {upload && (
-        <Text style={{ color: theme.textSecondary, textAlign: "center" }}>
-          You can leave this screen: the upload goes on, and the processing starts when it ends. On
-          an iPhone, keep the app open to send all three videos without a pause.
-        </Text>
-      )}
-      {anyUpload && !upload && (
-        <Text style={{ color: theme.warning }}>
-          Another room is uploading; this one can upload once it has finished.
-        </Text>
-      )}
-      {!hasMiddle && local.length > 0 && (
-        <Text style={{ color: theme.warning }}>Add the middle video to start.</Text>
-      )}
+        {showTips && <Tips theme={theme} />}
+      </ScrollView>
 
-      <Pressable onPress={() => setShowTips((s) => !s)}>
-        <Text style={[styles.heading, { color: theme.text }]}>
-          {showTips ? "▾" : "▸"} How to film a room
-        </Text>
-      </Pressable>
-      {showTips && <Tips theme={theme} />}
-    </ScrollView>
+      <View
+        style={[
+          styles.footer,
+          { paddingBottom: insets.bottom + Spacing.three, backgroundColor: theme.background },
+        ]}
+      >
+        {hint && <Text style={[styles.hint, { color: theme.textSecondary }]}>{hint}</Text>}
+        {ready ? (
+          <Primary
+            title="Open in 3D"
+            theme={theme}
+            onPress={() => router.push({ pathname: "/viewer/[id]", params: { id } })}
+          />
+        ) : (
+          (local.length > 0 || canStart || !!upload) && (
+            <Primary
+              title={local.length || upload ? "Send to the laptop" : "Start processing"}
+              theme={theme}
+              disabled={!canStart}
+              onPress={uploadAndStart}
+            />
+          )
+        )}
+      </View>
+    </View>
   );
 }
 
-function JobCard({ job, theme, sceneId }: { job: Job; theme: Palette; sceneId: string }) {
+/** The measuring rule's line and tick marks, behind the three stations. */
+function Ruler({ theme }: { theme: Palette }) {
+  return (
+    <View style={[styles.ruler, { borderColor: theme.text }]} pointerEvents="none">
+      {Array.from({ length: 31 }, (_, i) => (
+        <View
+          key={i}
+          style={{ height: 1.5, width: i % 5 === 0 ? 14 : 7, backgroundColor: theme.text }}
+        />
+      ))}
+    </View>
+  );
+}
+
+function Station({
+  label,
+  theme,
+  remote,
+  mine,
+  uploading,
+  busy,
+  onFilm,
+  onChoose,
+}: {
+  label: Label;
+  theme: Palette;
+  remote: boolean;
+  mine: LocalVideo | undefined;
+  uploading: { sent: number; total: number } | null;
+  busy: boolean;
+  onFilm: () => void;
+  onChoose: () => void;
+}) {
+  const done = remote || !!mine;
+  const percent =
+    uploading && uploading.total ? Math.round((uploading.sent / uploading.total) * 100) : 0;
+  return (
+    <View style={styles.station}>
+      <View
+        style={[
+          styles.mark,
+          done
+            ? { backgroundColor: theme.doneMark, height: 5, top: 9 }
+            : { backgroundColor: theme.text },
+        ]}
+      />
+      <Text style={[styles.height, { color: theme.text }]}>
+        {label[0].toUpperCase() + label.slice(1)}
+        <Text style={[styles.where, { color: theme.textSecondary }]}>
+          {"  "}
+          {HEIGHTS[label].where}
+        </Text>
+      </Text>
+      <Text style={[styles.aim, { color: theme.textSecondary }]}>{HEIGHTS[label].aim}</Text>
+      {uploading ? (
+        <>
+          <Text style={[styles.state, { color: theme.accent }]}>
+            Sending {percent}%{uploading.total ? ` of ${mb(uploading.total)}` : ""}
+          </Text>
+          <Bar value={uploading.total ? uploading.sent / uploading.total : 0} theme={theme} />
+        </>
+      ) : remote ? (
+        <Text style={[styles.state, { color: theme.done }]}>On the laptop</Text>
+      ) : mine ? (
+        <View style={styles.inline}>
+          <Text style={[styles.state, { color: theme.done }]}>
+            Filmed{mine.size ? `, ${mb(mine.size)}` : ""}
+          </Text>
+          {!busy && (
+            <>
+              <TextButton title="Redo" theme={theme} onPress={onFilm} />
+              <TextButton title="Choose another" theme={theme} onPress={onChoose} />
+            </>
+          )}
+        </View>
+      ) : (
+        !busy && (
+          <View style={styles.actions}>
+            <SmallButton title="Film" theme={theme} filled onPress={onFilm} />
+            <SmallButton title="From gallery" theme={theme} onPress={onChoose} />
+          </View>
+        )
+      )}
+    </View>
+  );
+}
+
+function JobPanel({ job, theme }: { job: Job; theme: Palette }) {
   if (job.status === "none") return null;
   const colour =
     job.status === "succeeded"
@@ -265,14 +353,16 @@ function JobCard({ job, theme, sceneId }: { job: Job; theme: Palette; sceneId: s
         ? theme.danger
         : theme.warning;
   return (
-    <View style={[styles.card, styles.job, { backgroundColor: theme.backgroundElement }]}>
-      <Text style={[styles.label, { color: colour }]}>{statusLabel[job.status]}</Text>
+    <View style={[styles.panel, { backgroundColor: theme.backgroundElement }]}>
+      <Text style={[styles.panelTitle, { color: colour }]}>
+        {job.status === "succeeded" ? "Ready to walk through" : statusLabel[job.status]}
+      </Text>
       {job.status === "running" && (
         <>
           <Text style={{ color: theme.text }}>
             {job.current_step ? (STEP_NAMES[job.current_step] ?? job.current_step) : "Starting"}
             {job.training?.total
-              ? ` · step ${job.training.step.toLocaleString()} of ${job.training.total.toLocaleString()}`
+              ? `, step ${job.training.step.toLocaleString()} of ${job.training.total.toLocaleString()}`
               : ""}
           </Text>
           <Bar value={job.progress} theme={theme} />
@@ -292,14 +382,6 @@ function JobCard({ job, theme, sceneId }: { job: Job; theme: Palette; sceneId: s
           The processing stopped before the end. Start it again to continue.
         </Text>
       )}
-      {job.status === "succeeded" && (
-        <Pressable
-          style={[styles.button, { backgroundColor: theme.accent }]}
-          onPress={() => router.push({ pathname: "/viewer/[id]", params: { id: sceneId } })}
-        >
-          <Text style={[styles.buttonText, { color: theme.accentText }]}>Open in 3D</Text>
-        </Pressable>
-      )}
     </View>
   );
 }
@@ -317,7 +399,72 @@ function Bar({ value, theme }: { value: number; theme: Palette }) {
   );
 }
 
+function Primary({
+  title,
+  theme,
+  onPress,
+  disabled = false,
+}: {
+  title: string;
+  theme: Palette;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityState={{ disabled }}
+      style={({ pressed }) => [
+        styles.primary,
+        { backgroundColor: theme.accent, opacity: disabled ? 0.4 : pressed ? 0.85 : 1 },
+      ]}
+    >
+      <Text style={[styles.primaryText, { color: theme.accentText }]}>{title}</Text>
+    </Pressable>
+  );
+}
+
 function SmallButton({
+  title,
+  theme,
+  onPress,
+  filled = false,
+}: {
+  title: string;
+  theme: Palette;
+  onPress: () => void;
+  filled?: boolean;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      style={({ pressed }) => [
+        styles.small,
+        {
+          borderColor: theme.accent,
+          backgroundColor: filled ? theme.accent : "transparent",
+          opacity: pressed ? 0.7 : 1,
+        },
+      ]}
+    >
+      <Text
+        style={{
+          color: filled ? theme.accentText : theme.accent,
+          fontWeight: "600",
+          fontSize: 15,
+          textTransform: "capitalize",
+        }}
+      >
+        {title}
+      </Text>
+    </Pressable>
+  );
+}
+
+function TextButton({
   title,
   theme,
   onPress,
@@ -327,14 +474,8 @@ function SmallButton({
   onPress: () => void;
 }) {
   return (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.small,
-        { borderColor: theme.accent, opacity: pressed ? 0.6 : 1 },
-      ]}
-    >
-      <Text style={{ color: theme.accent, fontWeight: "600" }}>{title}</Text>
+    <Pressable onPress={onPress} hitSlop={10} accessibilityRole="button">
+      <Text style={{ color: theme.accent, fontSize: 15, fontWeight: "500" }}>{title}</Text>
     </Pressable>
   );
 }
@@ -343,10 +484,9 @@ function SmallButton({
 function Tips({ theme }: { theme: Palette }) {
   const tips = [
     "Lights on, and nobody moving in the room.",
-    "Three videos, one per height: bottom (knee to hip), middle (chest), up (arms raised).",
     "Walk slowly along the walls, facing into the room, all the way round. Don't spin in the middle.",
     "Turn slowly at corners; quick turns make blurry frames.",
-    "About 1–1.5 minutes per video. Finish where you started.",
+    "About 1 to 1.5 minutes per height. Finish where you started.",
     "Hold the phone the same way for all three (landscape recommended).",
     "Avoid mirrors and filming straight into bright windows.",
   ];
@@ -354,31 +494,46 @@ function Tips({ theme }: { theme: Palette }) {
     <View style={{ gap: Spacing.two }}>
       {tips.map((tip) => (
         <Text key={tip} style={{ color: theme.text, lineHeight: 21 }}>
-          • {tip}
+          {"•"} {tip}
         </Text>
       ))}
     </View>
   );
 }
 
+const RULE_LEFT = 46; // room for the rule and its marks, left of the stations
+
 const styles = StyleSheet.create({
   centre: { flex: 1, alignItems: "center", justifyContent: "center", padding: Spacing.four },
-  content: { padding: Spacing.three, gap: Spacing.two, paddingBottom: Spacing.five * 2 },
-  heading: { fontSize: 18, fontWeight: "700", marginTop: Spacing.three },
-  card: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.three,
-    padding: Spacing.three,
-    borderRadius: 12,
+  content: { paddingHorizontal: 22, gap: Spacing.three, paddingBottom: 160 },
+  title: { fontSize: 32, fontWeight: "800", letterSpacing: -0.5 },
+  sub: { fontSize: 15, marginTop: -Spacing.two },
+  rule: { paddingLeft: RULE_LEFT, marginTop: Spacing.two },
+  ruler: {
+    position: "absolute",
+    left: 14,
+    top: 6,
+    bottom: 6,
+    borderLeftWidth: 2,
+    justifyContent: "space-between",
   },
-  job: { flexDirection: "column", alignItems: "stretch", gap: Spacing.two },
-  label: { fontSize: 17, fontWeight: "600", textTransform: "capitalize" },
-  actions: { flexDirection: "row", gap: Spacing.two },
+  station: { paddingBottom: Spacing.five, gap: 3 },
+  mark: { position: "absolute", left: 14 - RULE_LEFT, top: 10, width: 22, height: 3 },
+  height: { fontSize: 19, fontWeight: "700" },
+  where: { fontSize: 14, fontWeight: "400" },
+  aim: { fontSize: 15, marginBottom: Spacing.one },
+  state: { fontSize: 15, fontWeight: "600" },
+  inline: { flexDirection: "row", alignItems: "center", gap: Spacing.three, flexWrap: "wrap" },
+  actions: { flexDirection: "row", gap: Spacing.two, marginTop: 2 },
+  small: { borderWidth: 1.5, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 16 },
+  panel: { borderRadius: 12, padding: Spacing.three, gap: Spacing.two },
+  panelTitle: { fontSize: 17, fontWeight: "700" },
   recover: { flexDirection: "row", alignItems: "center", gap: Spacing.one, flexWrap: "wrap" },
-  small: { borderWidth: 1.5, borderRadius: 8, paddingVertical: 6, paddingHorizontal: 12 },
-  button: { marginTop: Spacing.two, borderRadius: 10, paddingVertical: 14, alignItems: "center" },
-  buttonText: { fontSize: 17, fontWeight: "600" },
-  track: { height: 6, borderRadius: 3, overflow: "hidden", marginTop: Spacing.one },
-  fill: { height: 6, borderRadius: 3 },
+  tipsToggle: { fontSize: 16, fontWeight: "600" },
+  footer: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: 22, gap: 10 },
+  hint: { fontSize: 14, textAlign: "center", lineHeight: 19 },
+  primary: { borderRadius: 14, paddingVertical: 16, alignItems: "center" },
+  primaryText: { fontSize: 17, fontWeight: "700" },
+  track: { height: 4, borderRadius: 2, overflow: "hidden", marginTop: Spacing.one },
+  fill: { height: 4, borderRadius: 2 },
 });

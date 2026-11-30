@@ -95,6 +95,7 @@ def test_create_upload_start_and_follow_a_scene(phone):
 
     status, scene = call(port, "GET", "/api/v1/scenes/Living_room/")
     assert scene["videos"] == [{"name": "IMG_0001.mov", "size": 500, "label": "middle"}]
+    assert call(port, "GET", "/api/v1/scenes/")[1][0]["heights"] == ["middle"]
 
     status, job = call(
         port, "POST", "/api/v1/scenes/Living_room/jobs/", body={"preset": "fast"}

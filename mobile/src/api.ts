@@ -12,6 +12,7 @@ export type SceneSummary = {
   name: string;
   updated_at: number;
   videos: number;
+  heights: Label[]; // heights with a video on the laptop
   status: JobStatus;
   ready: boolean;
 };
@@ -39,6 +40,8 @@ export type Variant = { id: string; kind: "before"; viewer_url: string; size_byt
 /** The phone's height while filming (docs/capture-guide.md: one video per height). */
 export type Label = "bottom" | "middle" | "up";
 export const LABELS: Label[] = ["bottom", "middle", "up"];
+/** The heights as they stand in the room, for the screens' measuring rule. */
+export const TOP_DOWN: Label[] = ["up", "middle", "bottom"];
 
 export type SceneDetail = Omit<SceneSummary, "videos"> & {
   videos: { name: string; size: number; label: Label | "" }[];
