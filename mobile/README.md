@@ -7,7 +7,7 @@ Expo SDK 58 + TypeScript + Expo Router, run in **Expo Go** (no native build need
 | Rooms: the laptop's rooms and their status | `src/app/index.tsx` | 1 |
 | New room: its name | `src/app/new.tsx` | 2 |
 | Room: filming tips, the three videos (film or choose), upload with progress, processing, *Open in 3D* | `src/app/scene/[id].tsx` | 3, 5, 6 |
-| Filming one height (`expo-camera`) | `src/app/capture.tsx` | 4 |
+| Filming one height (`expo-camera`), with a "Too fast: turn slower" warning from the gyroscope (`expo-sensors`, above 1 rad/s) | `src/app/capture.tsx` | 4 |
 | Laptop connection: address + pairing code | `src/app/settings.tsx` | R6.3 |
 | 3D room: the web viewer full screen (WebView) | `src/app/viewer/[id].tsx` | 7 |
 

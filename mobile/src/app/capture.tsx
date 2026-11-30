@@ -1,5 +1,6 @@
 import { CameraView, useCameraPermissions, useMicrophonePermissions } from "expo-camera";
 import { router, useLocalSearchParams } from "expo-router";
+import { Gyroscope } from "expo-sensors";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
@@ -17,6 +18,10 @@ const HINTS: Record<Label, string> = {
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
+// Turning faster than this blurs frames and leaves too little overlap between them.
+// shortcut: 1 rad/s (about 57 degrees a second) is a first guess; tune it on real rooms.
+const TOO_FAST_RAD_S = 1.0;
+
 /** Capture (PRD R6.2-4): film one height of the room. */
 export default function CaptureScreen() {
   const { id, label } = useLocalSearchParams<{ id: string; label: Label }>();
@@ -28,12 +33,28 @@ export default function CaptureScreen() {
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [tooFast, setTooFast] = useState(false);
 
   useEffect(() => {
     if (!recording) return;
     const start = Date.now();
     const timer = setInterval(() => setSeconds(Math.floor((Date.now() - start) / 1000)), 500);
     return () => clearInterval(timer);
+  }, [recording]);
+
+  // While filming: warn when the phone turns too fast (no gyroscope: no warning).
+  useEffect(() => {
+    if (!recording) return;
+    let speed = 0;
+    Gyroscope.setUpdateInterval(100);
+    const subscription = Gyroscope.addListener(({ x, y, z }) => {
+      speed = 0.7 * speed + 0.3 * Math.hypot(x, y, z); // smoothed, so hand shake doesn't count
+      setTooFast(speed > TOO_FAST_RAD_S);
+    });
+    return () => {
+      subscription.remove();
+      setTooFast(false);
+    };
   }, [recording]);
 
   if (!cameraPerm || !micPerm) return <View style={styles.root} />;
@@ -103,6 +124,11 @@ export default function CaptureScreen() {
           </Text>
         )}
       </View>
+      {tooFast && (
+        <View style={styles.tooFast} pointerEvents="none">
+          <Text style={styles.tooFastText}>Too fast: turn slower</Text>
+        </View>
+      )}
       <View style={[styles.bottom, { paddingBottom: insets.bottom + Spacing.three }]}>
         {recording ? (
           <Text style={styles.timer}>
@@ -161,6 +187,16 @@ const styles = StyleSheet.create({
   small: { color: "#ddd", fontSize: 14, textAlign: "center", paddingHorizontal: Spacing.three },
   timer: { color: "#fff", fontSize: 18, fontVariant: ["tabular-nums"] },
   error: { color: "#FF8A80", fontSize: 14, textAlign: "center" },
+  tooFast: {
+    position: "absolute",
+    top: "42%",
+    alignSelf: "center",
+    backgroundColor: "rgba(229,57,53,0.9)",
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+  },
+  tooFastText: { color: "#fff", fontSize: 22, fontWeight: "700" },
   controls: {
     flexDirection: "row",
     alignItems: "center",
