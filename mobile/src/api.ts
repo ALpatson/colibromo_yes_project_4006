@@ -94,6 +94,11 @@ export const api = {
     request<SceneSummary>(server, "/scenes/", { method: "POST", body: JSON.stringify({ name }) }),
   scene: (server: Server, id: string) =>
     request<SceneDetail>(server, `/scenes/${encodeURIComponent(id)}/`),
+  /** Deletes the room and everything of it on the laptop (videos, 3D room). */
+  deleteScene: (server: Server, id: string) =>
+    request<{ deleted: string }>(server, `/scenes/${encodeURIComponent(id)}/`, {
+      method: "DELETE",
+    }),
   startJob: (server: Server, id: string) =>
     request<Job>(server, `/scenes/${encodeURIComponent(id)}/jobs/`, {
       method: "POST",

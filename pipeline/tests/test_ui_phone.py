@@ -154,6 +154,40 @@ def test_failed_and_colab_jobs(tmp_path):
     assert job_summary(runner, "b")["status"] == "waiting_for_colab"
 
 
+def test_delete_room_removes_everything_of_it(phone):
+    port, tmp_path, app = phone
+    runner = app.runner
+    call(port, "POST", "/api/v1/scenes/", body={"name": "k"})
+    call(port, "PUT", "/api/v1/scenes/k/videos/middle.mp4?label=middle", body=b"v" * 10)
+    write_manifest(runner.run_dir("k"), {"export": {"status": "succeeded"}})
+    leftovers = [
+        runner.uploads_dir / "k" / "middle.mp4",
+        runner.run_dir("k") / "manifest.json",
+        tmp_path / "viewer" / "public" / "runs" / "k" / "scene.ply",
+        runner.colab_dir / "import" / "k" / "scene.ply",
+        runner.colab_zip("k"),
+    ]
+    for path in leftovers[2:]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+    (runner.uploads_dir / "other").mkdir()  # another room stays
+
+    assert call(port, "DELETE", "/api/v1/scenes/k/", code=None)[0] == 401
+    runner.run_fn.release.clear()  # keep a run of the room going
+    call(port, "POST", "/api/v1/scenes/k/jobs/", body={})
+    assert call(port, "DELETE", "/api/v1/scenes/k/")[0] == 409
+    runner.run_fn.release.set()
+    runner.wait(30)
+    assert all(p.exists() for p in leftovers)
+
+    assert call(port, "DELETE", "/api/v1/scenes/k/") == (200, {"deleted": "k"})
+    assert not any(p.exists() for p in leftovers)
+    assert not runner.run_dir("k").exists() and not (runner.uploads_dir / "k").exists()
+    assert [s["id"] for s in call(port, "GET", "/api/v1/scenes/")[1]] == ["other"]
+    assert call(port, "DELETE", "/api/v1/scenes/k/")[0] == 404
+    assert call(port, "DELETE", "/api/v1/scenes/../")[0] in (400, 404)
+
+
 def test_variant_copies_to_viewer_and_gives_its_address(phone):
     port, tmp_path, _ = phone
     run_dir = tmp_path / "data" / "runs" / "k"

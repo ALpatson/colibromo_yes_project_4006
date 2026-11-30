@@ -16,6 +16,7 @@ Routes::
     POST /api/v1/scenes/                    {"name"} -> the new scene
     GET  /api/v1/scenes/{id}/               scene, its videos and job
     PUT  /api/v1/scenes/{id}/videos/{file}?label=bottom|middle|up   raw body
+    DELETE /api/v1/scenes/{id}/             the room's videos, run, viewer copy, Colab files
     POST /api/v1/scenes/{id}/jobs/          {"preset"} -> start the room's run
     GET  /api/v1/jobs/{id}/                 status, current step, progress
     GET  /api/v1/variants/{id}/             copies the result to the viewer -> its URL
@@ -25,6 +26,7 @@ from __future__ import annotations
 
 import hmac
 import secrets
+import shutil
 import socket
 import threading
 import time
@@ -166,6 +168,25 @@ def scene_summary(runner: Runner, room: str) -> dict[str, Any]:
     }
 
 
+def delete_room(runner: Runner, viewer_dir: Path | None, room: str) -> None:
+    """Delete everything of a room on this computer: its uploaded videos, its run
+    folder (frames, COLMAP, splat, renovation), its copy in the viewer and its
+    Colab zip and import files. Refused while the room is running."""
+    if runner.running and runner.room == room:
+        raise Busy(f"'{room}' is running; wait until it has finished.")
+    folders = [
+        runner.uploads_dir / room,
+        runner.run_dir(room),
+        runner.colab_dir / "import" / room,
+    ]
+    if viewer_dir is not None:
+        folders.append(Path(viewer_dir) / "public" / "runs" / room)
+    for folder in folders:
+        shutil.rmtree(folder, ignore_errors=True)
+    runner.colab_zip(room).unlink(missing_ok=True)
+    runner.errors.pop(room, None)
+
+
 # ---- HTTP -----------------------------------------------------------------------------
 
 
@@ -302,6 +323,17 @@ class PhoneHandler(JsonHandler):
                 self._json(job_summary(runner, room), HTTPStatus.ACCEPTED)
             else:
                 raise NotFound
+
+        self._handle(action)
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        def action():
+            route = self._route()
+            if not (len(route) == 2 and route[0] == "scenes"):
+                raise NotFound
+            room = self._existing_room(route[1])
+            delete_room(self.app.runner, self.app.viewer_dir, room)
+            self._json({"deleted": room})
 
         self._handle(action)
 

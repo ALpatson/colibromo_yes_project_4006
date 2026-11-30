@@ -1,11 +1,25 @@
 import * as ImagePicker from "expo-image-picker";
 import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, type Job, type Label, type SceneDetail, statusLabel, TOP_DOWN } from "@/api";
-import { type FilmedVideo, findUnassigned, loadPending, savePending } from "@/pending";
+import {
+  type FilmedVideo,
+  findUnassigned,
+  forgetUploaded,
+  loadPending,
+  savePending,
+} from "@/pending";
 import { Spacing, type Palette } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { loadServer } from "@/settings";
@@ -126,6 +140,31 @@ export default function SceneScreen() {
     await refresh(); // show what did reach the laptop
   }
 
+  function confirmDelete(name: string) {
+    Alert.alert(
+      `Delete ${name}?`,
+      "Its videos and its 3D room are removed from the laptop. This can't be undone.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Delete", style: "destructive", onPress: deleteRoom },
+      ],
+    );
+  }
+
+  async function deleteRoom() {
+    try {
+      const server = await loadServer();
+      if (!server) throw new Error("Not connected to the laptop.");
+      await api.deleteScene(server, id);
+      // Videos filmed for it in the app and not sent: gone with the room.
+      local.forEach(forgetUploaded);
+      await savePending(id, []);
+      router.back();
+    } catch (err) {
+      setError(String(err instanceof Error ? err.message : err));
+    }
+  }
+
   if (!scene) {
     return (
       <View style={[styles.centre, { backgroundColor: theme.background }]}>
@@ -228,6 +267,16 @@ export default function SceneScreen() {
           </Text>
         </Pressable>
         {showTips && <Tips theme={theme} />}
+
+        {!busy && (
+          <Pressable
+            onPress={() => confirmDelete(scene.name.replace(/_/g, " "))}
+            accessibilityRole="button"
+            style={styles.delete}
+          >
+            <Text style={[styles.deleteText, { color: theme.danger }]}>Delete room</Text>
+          </Pressable>
+        )}
       </ScrollView>
 
       <View
@@ -531,6 +580,8 @@ const styles = StyleSheet.create({
   panelTitle: { fontSize: 17, fontWeight: "700" },
   recover: { flexDirection: "row", alignItems: "center", gap: Spacing.one, flexWrap: "wrap" },
   tipsToggle: { fontSize: 16, fontWeight: "600" },
+  delete: { marginTop: Spacing.five, alignSelf: "center", padding: Spacing.two },
+  deleteText: { fontSize: 16, fontWeight: "600" },
   footer: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: 22, gap: 10 },
   hint: { fontSize: 14, textAlign: "center", lineHeight: 19 },
   primary: { borderRadius: 14, paddingVertical: 16, alignItems: "center" },
