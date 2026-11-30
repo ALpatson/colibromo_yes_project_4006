@@ -1,13 +1,13 @@
 import { router } from "expo-router";
 import { useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Text, TextInput, View } from "react-native";
 
 import { api } from "@/api";
-import { Spacing } from "@/constants/theme";
+import { SheetButtons, sheetStyles as styles } from "@/components/sheet";
 import { useTheme } from "@/hooks/use-theme";
 import { loadServer } from "@/settings";
 
-/** New scan (PRD R6.2-2): the room's name. */
+/** New scan (PRD R6.2-2): the room's name, in a sheet from the bottom. */
 export default function NewRoomScreen() {
   const theme = useTheme();
   const [name, setName] = useState("");
@@ -30,51 +30,34 @@ export default function NewRoomScreen() {
   }
 
   return (
-    <View style={[styles.root, { backgroundColor: theme.background }]}>
+    <View style={[styles.sheet, { backgroundColor: theme.background }]}>
+      <Text style={[styles.title, { color: theme.text }]}>New room</Text>
       <Text style={[styles.label, { color: theme.text }]}>Room name</Text>
       <TextInput
-        style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+        style={[
+          styles.input,
+          { color: theme.text, borderColor: theme.border, backgroundColor: theme.field },
+        ]}
         value={name}
         onChangeText={setName}
         placeholder="e.g. Kitchen"
         placeholderTextColor={theme.textSecondary}
         autoFocus
         maxLength={64}
-        returnKeyType="next"
+        returnKeyType="done"
         onSubmitEditing={create}
       />
-      <Text style={{ color: theme.textSecondary }}>
-        Letters, digits, spaces, - and _. You will film or choose the videos next.
+      <Text style={[styles.help, { color: theme.textSecondary }]}>
+        Letters, digits, spaces, - and _. You film the room next.
       </Text>
-      <Pressable
-        style={[
-          styles.button,
-          { backgroundColor: theme.accent, opacity: busy || !name.trim() ? 0.5 : 1 },
-        ]}
-        onPress={create}
-        disabled={busy || !name.trim()}
-      >
-        {busy ? (
-          <ActivityIndicator color={theme.accentText} />
-        ) : (
-          <Text style={[styles.buttonText, { color: theme.accentText }]}>Create room</Text>
-        )}
-      </Pressable>
       {error && <Text style={{ color: theme.danger }}>{error}</Text>}
+      <SheetButtons
+        theme={theme}
+        action="Create room"
+        busy={busy}
+        disabled={!name.trim()}
+        onAction={create}
+      />
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  root: { flex: 1, padding: Spacing.three, gap: Spacing.two },
-  label: { fontSize: 15, fontWeight: "600" },
-  input: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 12,
-    fontSize: 17,
-  },
-  button: { marginTop: Spacing.three, borderRadius: 10, paddingVertical: 14, alignItems: "center" },
-  buttonText: { fontSize: 17, fontWeight: "600" },
-});

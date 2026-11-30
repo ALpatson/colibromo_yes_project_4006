@@ -1,18 +1,9 @@
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-} from "react-native";
+import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { api, ApiError } from "@/api";
-import { Spacing } from "@/constants/theme";
+import { SheetButtons, sheetStyles as styles } from "@/components/sheet";
 import { useTheme } from "@/hooks/use-theme";
 import { loadServer, saveServer } from "@/settings";
 
@@ -56,78 +47,49 @@ export default function SettingsScreen() {
     }
   }
 
-  const input = [styles.input, { color: theme.text, borderColor: theme.border }];
+  const input = [
+    styles.input,
+    { color: theme.text, borderColor: theme.border, backgroundColor: theme.field },
+  ];
   return (
-    <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: theme.background }}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-    >
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={[styles.help, { color: theme.textSecondary }]}>
-          On the laptop, run <Text style={styles.mono}>cpipe ui --phone</Text>. It prints the
-          address and pairing code to enter here. The phone must be on the same Wi-Fi.
-        </Text>
+    <View style={[styles.sheet, { backgroundColor: theme.background }]}>
+      <Text style={[styles.title, { color: theme.text }]}>Laptop connection</Text>
+      <Text style={[styles.help, { color: theme.textSecondary }]}>
+        On the laptop, run <Text style={local.mono}>cpipe ui --phone</Text>. It shows the address
+        and code to enter here. The phone must be on the same Wi-Fi.
+      </Text>
 
-        <Text style={[styles.label, { color: theme.text }]}>Laptop address</Text>
-        <TextInput
-          style={input}
-          value={address}
-          onChangeText={setAddress}
-          placeholder="192.168.1.20:8766"
-          placeholderTextColor={theme.textSecondary}
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-        />
+      <Text style={[styles.label, { color: theme.text }]}>Laptop address</Text>
+      <TextInput
+        style={input}
+        value={address}
+        onChangeText={setAddress}
+        placeholder="192.168.1.20:8766"
+        placeholderTextColor={theme.textSecondary}
+        autoCapitalize="none"
+        autoCorrect={false}
+        keyboardType="url"
+      />
 
-        <Text style={[styles.label, { color: theme.text }]}>Pairing code</Text>
-        <TextInput
-          style={[input, styles.mono]}
-          value={code}
-          onChangeText={setCode}
-          placeholder="ABCD2345"
-          placeholderTextColor={theme.textSecondary}
-          autoCapitalize="characters"
-          autoCorrect={false}
-          maxLength={8}
-          onSubmitEditing={connect}
-        />
+      <Text style={[styles.label, { color: theme.text }]}>Pairing code</Text>
+      <TextInput
+        style={[input, local.mono]}
+        value={code}
+        onChangeText={setCode}
+        placeholder="ABCD2345"
+        placeholderTextColor={theme.textSecondary}
+        autoCapitalize="characters"
+        autoCorrect={false}
+        maxLength={8}
+        onSubmitEditing={connect}
+      />
 
-        <Pressable
-          style={[styles.button, { backgroundColor: theme.accent, opacity: busy ? 0.6 : 1 }]}
-          onPress={connect}
-          disabled={busy}
-        >
-          {busy ? (
-            <ActivityIndicator color={theme.accentText} />
-          ) : (
-            <Text style={[styles.buttonText, { color: theme.accentText }]}>Connect</Text>
-          )}
-        </Pressable>
-
-        {error && <Text style={{ color: theme.danger }}>{error}</Text>}
-      </ScrollView>
-    </KeyboardAvoidingView>
+      {error && <Text style={{ color: theme.danger }}>{error}</Text>}
+      <SheetButtons theme={theme} action="Connect" busy={busy} onAction={connect} />
+    </View>
   );
 }
 
-const styles = StyleSheet.create({
-  content: { padding: Spacing.three, gap: Spacing.two },
-  help: { fontSize: 15, lineHeight: 21, marginBottom: Spacing.two },
-  label: { fontSize: 15, fontWeight: "600", marginTop: Spacing.two },
-  input: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 12,
-    fontSize: 17,
-  },
+const local = StyleSheet.create({
   mono: { fontFamily: Platform.select({ ios: "Menlo", default: "monospace" }) },
-  button: {
-    marginTop: Spacing.three,
-    borderRadius: 10,
-    paddingVertical: 14,
-    alignItems: "center",
-  },
-  buttonText: { fontSize: 17, fontWeight: "600" },
 });

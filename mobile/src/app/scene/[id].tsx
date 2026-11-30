@@ -162,7 +162,8 @@ export default function SceneScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: theme.background }}>
       <Stack.Screen options={{ title: "" }} />
-      <ScrollView contentContainerStyle={styles.content}>
+      {/* "automatic": starts below the see-through top bar (iOS 26), not under it */}
+      <ScrollView contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="automatic">
         <Text style={[styles.title, { color: theme.text }]}>{scene.name.replace(/_/g, " ")}</Text>
         <Text style={[styles.sub, { color: theme.textSecondary }]}>
           Film slowly, all the way round, once at each height.

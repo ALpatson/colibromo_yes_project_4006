@@ -1,7 +1,8 @@
 /**
- * Colours (light and dark) and spacing used across the app. The palette comes
- * from a renovation site: plaster walls, graphite pencil, chalk-line blue for
- * actions, oak for what is done, signal red for warnings.
+ * Colours and spacing used across the app. The palette comes from a renovation
+ * site: plaster walls, graphite pencil, chalk-line blue for actions, oak for what
+ * is done, signal red for warnings. Light only, also when the phone is in dark
+ * mode (the team preferred it; app.json userInterfaceStyle "light").
  */
 
 export const Colors = {
@@ -18,24 +19,12 @@ export const Colors = {
     danger: "#C8361C", // signal red
     warning: "#A15C00",
     success: "#2F8F5B",
-  },
-  dark: {
-    text: "#ECEDEA",
-    textSecondary: "#A3A8AF",
-    background: "#1A1C20",
-    backgroundElement: "#25282D",
-    border: "#33373D",
-    accent: "#7FA2F0",
-    accentText: "#0E1A33",
-    done: "#D9A673",
-    doneMark: "#C8935A",
-    danger: "#FF7A61",
-    warning: "#F0A040",
-    success: "#5CC48C",
+    field: "#FFFFFF", // text boxes, on the plaster background
+    accentSoft: "#E1E8F5", // secondary buttons (Cancel)
   },
 } as const;
 
-export type Palette = (typeof Colors)["light" | "dark"];
+export type Palette = (typeof Colors)["light"];
 
 export const Spacing = {
   one: 4,

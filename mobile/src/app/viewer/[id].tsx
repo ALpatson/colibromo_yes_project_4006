@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { api } from "@/api";
-import { Spacing } from "@/constants/theme";
+import { Colors, Spacing } from "@/constants/theme";
 import { loadServer } from "@/settings";
 
 /** Messages from the web viewer (viewer/src/embed.ts, docs/viewer.md). */
@@ -58,7 +58,7 @@ export default function ViewerScreen() {
 
   return (
     <View style={styles.root}>
-      <StatusBar hidden={loaded} style="light" />
+      <StatusBar hidden={loaded} style="dark" />
       {url && (
         <WebView
           source={{ uri: url }}
@@ -82,7 +82,7 @@ export default function ViewerScreen() {
             <Text style={styles.error}>{error}</Text>
           ) : (
             <>
-              <ActivityIndicator color="#fff" size="large" />
+              <ActivityIndicator color={Colors.light.accent} size="large" />
               <Text style={styles.status}>{status}</Text>
             </>
           )}
@@ -112,10 +112,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: Spacing.three,
     padding: Spacing.four,
-    backgroundColor: "#000",
+    backgroundColor: Colors.light.background, // light while loading; the 3D room is dark
   },
-  status: { color: "#fff", fontSize: 16, textAlign: "center" },
-  error: { color: "#FF8A80", fontSize: 16, textAlign: "center", lineHeight: 22 },
+  status: { color: Colors.light.text, fontSize: 16, textAlign: "center" },
+  error: { color: Colors.light.danger, fontSize: 16, textAlign: "center", lineHeight: 22 },
   back: {
     position: "absolute",
     paddingHorizontal: 12,
