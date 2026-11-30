@@ -11,7 +11,7 @@ Expo SDK 58 + TypeScript + Expo Router, run in **Expo Go** (no native build need
 | Laptop connection: address + pairing code | `src/app/settings.tsx` | R6.3 |
 | 3D room: the web viewer full screen (WebView) | `src/app/viewer/[id].tsx` | 7 |
 
-Everything uses modules included in Expo Go (D-026). Not done yet: resuming an upload after the app was closed, exposure/focus lock while filming.
+Everything uses modules included in Expo Go (D-026). The upload runs outside the screens (`uploadRoom` in `src/upload.ts`): leaving the room's screen does not stop it, and the processing starts on the laptop when it ends. Not done yet: resuming an upload after the app was closed (tapping the button again sends only the videos the laptop does not have), exposure/focus lock while filming.
 
 ## Run it
 
