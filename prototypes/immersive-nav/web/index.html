@@ -1,358 +1,445 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-  <title>Colibrimo - visite 3D (test)</title>
-  <style>
-    body { margin: 0; overflow: hidden; background: #000; touch-action: none; }
-    #info { position: absolute; top: 10px; left: 10px; right: 10px; color: #fff; z-index: 10;
-            font-family: sans-serif; font-size: 15px; background: rgba(0,0,0,0.6); padding: 8px 10px; }
-    #demarrer { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%);
-                font-size: 20px; padding: 16px 28px; border: none; border-radius: 12px;
-                background: #247B60; color: #fff; display: none; }
-    #video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover;
-             z-index: 5; display: none; background: #000; }
-    #panneauLoc { position: fixed; bottom: 40px; left: 0; right: 0; text-align: center;
-                  z-index: 6; display: none; }
-    #panneauLoc button, #reglages button {
-      font-size: 18px; padding: 14px 20px; margin: 0 6px; border: none;
-      border-radius: 10px; background: rgba(36,123,96,0.95); color: #fff; }
-    #passer { background: rgba(80,80,80,0.9) !important; }
-    #reglages { position: absolute; bottom: 90px; left: 0; right: 0; text-align: center; display: none; }
-  </style>
-  <script type="importmap">
-  {
-    "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
-      "@sparkjsdev/spark": "https://sparkjs.dev/releases/spark/2.4.0/spark.module.js"
-    }
-  }
-  </script>
-</head>
-<body>
-  <div id="info">Chargement de la pièce...</div>
-  <button id="demarrer">Mode gyroscope</button>
-  <video id="video" playsinline muted></video>
-  <div id="panneauLoc">
-    <button id="localiser">Me localiser</button>
-    <button id="passer">Passer</button>
-  </div>
-  <div id="reglages">
-    <button id="echMoins">Échelle −</button>
-    <button id="echPlus">Échelle +</button>
-  </div>
-  <script type="module">
-    import * as THREE from "three";
-    import { PointerLockControls } from "three/addons/controls/PointerLockControls.js";
-    import { ARButton } from "three/addons/webxr/ARButton.js";
-    import { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
-
-    // ---------- Réglages ----------
-    const SOL = -3.43;
-    const HAUTEUR_PIECE = 7.77;
-    const YEUX = SOL + 0.52 * HAUTEUR_PIECE;
-    const DEPART = new THREE.Vector3(-0.52, YEUX, -0.09);   // centre de la pièce (4 murs)
-    const VITESSE = 3.5;
-    const VITESSE_MOBILE = 2.0;
-    const MARGE_MUR = 0.6;
-    const CHAMP_CAMERA = 70;      // angle de vue supposé de la caméra du téléphone (degrés)
-    let UNITES_PAR_METRE = 3.5;
-
-    const estMobile = matchMedia("(pointer: coarse)").matches;
-    const FICHIER = estMobile ? "splats/colibrimo_splat_mobile.ply"
-                              : "splats/colibrimo_splat_v3.ply";
-
-    const info = document.getElementById("info");
-    const boutonGyro = document.getElementById("demarrer");
-    const reglages = document.getElementById("reglages");
-    const video = document.getElementById("video");
-    const panneauLoc = document.getElementById("panneauLoc");
-
-    // ---------- Scène ----------
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.01, 1000);
-    const renderer = new THREE.WebGLRenderer({ alpha: true });
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    renderer.setSize(innerWidth, innerHeight);
-    renderer.xr.enabled = true;
-    renderer.xr.setReferenceSpaceType("local");
-    renderer.xr.setFramebufferScaleFactor(0.7);
-    document.body.appendChild(renderer.domElement);
-
-    const spark = new SparkRenderer({ renderer });
-    scene.add(spark);
-
-    const monde = new THREE.Group();
-    scene.add(monde);
-
-    const piece = new SplatMesh({ url: FICHIER });
-    piece.quaternion.set(1, 0, 0, 0);
-    monde.add(piece);
-
-    camera.position.copy(DEPART);
-
-    const voile = new THREE.Mesh(
-      new THREE.SphereGeometry(50, 32, 16),
-      new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide,
-                                    transparent: true, opacity: 0.85, depthWrite: false })
-    );
-    voile.renderOrder = -1;
-    voile.visible = false;
-    scene.add(voile);
-
-    // ---------- Murs ----------
-    let murs = [];
-    fetch("entites.json")
-      .then((r) => r.json())
-      .then((s) => {
-        murs = s.entites
-          .filter((e) => e.id.startsWith("WALL_"))
-          .map((e) => ({
-            normale: new THREE.Vector3(e.normale[0], -e.normale[1], -e.normale[2]),
-            position: e.position,
-          }));
-      })
-      .catch((err) => console.error("Impossible de lire entites.json :", err));
-
-    function bloquerMurs(p) {
-      for (const mur of murs) {
-        const distance = mur.normale.dot(p) - mur.position;
-        if (distance < MARGE_MUR) p.addScaledVector(mur.normale, MARGE_MUR - distance);
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+    <title>Colibrimo - visite 3D (test)</title>
+    <style>
+      body {
+        margin: 0;
+        overflow: hidden;
+        background: #000;
+        touch-action: none;
       }
-    }
-
-    // =====================================================================
-    //  MODE MARCHE (ARCore / WebXR)
-    // =====================================================================
-    function placerMonde() {
-      const s = 1 / UNITES_PAR_METRE;
-      monde.scale.setScalar(s);
-      monde.position.copy(DEPART).multiplyScalar(-s);
-      info.textContent = "Mode marche - échelle : " + UNITES_PAR_METRE.toFixed(2) + " unités/m";
-    }
-    renderer.xr.addEventListener("sessionstart", () => {
-      placerMonde();
-      voile.visible = true;
-      boutonGyro.style.display = "none";
-      reglages.style.display = "block";
-    });
-    renderer.xr.addEventListener("sessionend", () => {
-      monde.scale.setScalar(1);
-      monde.position.set(0, 0, 0);
-      voile.visible = false;
-      reglages.style.display = "none";
-      camera.position.copy(DEPART);
-      info.textContent = "Mode marche terminé";
-    });
-    document.getElementById("echPlus").addEventListener("click", () => {
-      UNITES_PAR_METRE *= 1.1; placerMonde();
-    });
-    document.getElementById("echMoins").addEventListener("click", () => {
-      UNITES_PAR_METRE /= 1.1; placerMonde();
-    });
-    if (estMobile) {
-      document.body.appendChild(ARButton.createButton(renderer, {
-        optionalFeatures: ["dom-overlay"],
-        domOverlay: { root: document.body },
-      }));
-    }
-
-    // =====================================================================
-    //  MODE PC
-    // =====================================================================
-    const touches = {};
-    let controlesPC = null;
-    if (!estMobile) {
-      controlesPC = new PointerLockControls(camera, document.body);
-      document.body.addEventListener("click", () => controlesPC.lock());
-      controlesPC.addEventListener("lock", () => {
-        info.textContent = "Souris : regarder - Z Q S D : marcher - Maj : courir - Échap : quitter";
-      });
-      controlesPC.addEventListener("unlock", () => {
-        info.textContent = "Cliquez sur la pièce pour entrer";
-      });
-      addEventListener("keydown", (e) => { touches[e.code] = true; });
-      addEventListener("keyup",   (e) => { touches[e.code] = false; });
-    }
-
-    // =====================================================================
-    //  MODE GYROSCOPE + LOCALISATION
-    // =====================================================================
-    let gyro = null;
-    let capRef = null;       // angle du gyroscope qui correspond à "regarder vers -Z" dans la pièce
-    let doigtPose = false;
-    let flux = null;         // flux vidéo de la caméra
-    const DEG = Math.PI / 180;
-
-    function ecouterGyro() {
-      if (typeof DeviceOrientationEvent !== "undefined" &&
-          typeof DeviceOrientationEvent.requestPermission === "function") {
-        DeviceOrientationEvent.requestPermission().catch(() => {});
+      #info {
+        position: absolute;
+        top: 10px;
+        left: 10px;
+        right: 10px;
+        color: #fff;
+        z-index: 10;
+        font-family: sans-serif;
+        font-size: 15px;
+        background: rgba(0, 0, 0, 0.6);
+        padding: 8px 10px;
       }
-      addEventListener("deviceorientation", (e) => {
-        if (e.alpha === null) return;
-        gyro = { alpha: e.alpha, beta: e.beta, gamma: e.gamma };
-        if (capRef === null) capRef = e.alpha;
-      });
-    }
-
-    async function ouvrirCamera() {
-      try {
-        flux = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: "environment" },
-                   width: { ideal: 1920 }, height: { ideal: 1080 } },
-          audio: false,
-        });
-        video.srcObject = flux;
-        await video.play();
-        video.style.display = "block";
-        panneauLoc.style.display = "block";
-        info.textContent = "Visez la pièce (meubles, objets au mur) puis appuyez sur « Me localiser »";
-      } catch (err) {
-        info.textContent = "Caméra inaccessible (" + err.name + ") : démarrage au centre";
-        console.error(err);
+      #demarrer {
+        position: absolute;
+        left: 50%;
+        top: 45%;
+        transform: translate(-50%, -50%);
+        font-size: 20px;
+        padding: 16px 28px;
+        border: none;
+        border-radius: 12px;
+        background: #247b60;
+        color: #fff;
+        display: none;
       }
-    }
-
-    function fermerCamera() {
-      if (flux) flux.getTracks().forEach((t) => t.stop());
-      flux = null;
-      video.style.display = "none";
-      panneauLoc.style.display = "none";
-    }
-
-    async function seLocaliser() {
-      if (!gyro) {
-        info.textContent = "Gyroscope pas encore prêt, bougez un peu le téléphone et réessayez";
-        return;
+      #video {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        z-index: 5;
+        display: none;
+        background: #000;
       }
-      // 1. On note l'angle du gyroscope AU MOMENT de la photo
-      const alphaPhoto = gyro.alpha;
-
-      // 2. Image de la caméra -> JPEG
-      const toile = document.createElement("canvas");
-      toile.width = video.videoWidth;
-      toile.height = video.videoHeight;
-      toile.getContext("2d").drawImage(video, 0, 0);
-      const photo = await new Promise((ok) => toile.toBlob(ok, "image/jpeg", 0.92));
-
-      // 3. Envoi au serveur
-      info.textContent = "Localisation en cours...";
-      const formulaire = new FormData();
-      formulaire.append("photo", photo, "photo.jpg");
-      formulaire.append("champ", CHAMP_CAMERA);
-      let r;
-      try {
-        const reponse = await fetch("/api/localiser", { method: "POST", body: formulaire });
-        r = await reponse.json();
-      } catch (err) {
-        info.textContent = "Serveur injoignable : réessayez";
-        return;
+      #panneauLoc {
+        position: fixed;
+        bottom: 40px;
+        left: 0;
+        right: 0;
+        text-align: center;
+        z-index: 6;
+        display: none;
       }
-
-      // 4. Résultat
-      if (!r.bonne_piece) {
-        info.textContent = "❌ " + r.message + " (" + r.inliers + " points) - visez d'autres objets et réessayez";
-        return;
+      #panneauLoc button,
+      #reglages button {
+        font-size: 18px;
+        padding: 14px 20px;
+        margin: 0 6px;
+        border: none;
+        border-radius: 10px;
+        background: rgba(36, 123, 96, 0.95);
+        color: #fff;
       }
-      // Position : celle du téléphone dans la pièce (hauteur des yeux gardée fixe)
-      camera.position.set(r.position_web[0], YEUX, r.position_web[2]);
-      // Direction : angle horizontal du regard dans la pièce (0 = regarder vers -Z)
-      const [dx, , dz] = r.regard_web;
-      const capPiece = Math.atan2(-dx, -dz) / DEG;
-      // On décale le gyroscope pour que "maintenant" corresponde à cette direction
-      capRef = alphaPhoto - capPiece;
-
-      fermerCamera();
-      info.textContent = "✅ Pièce reconnue (" + r.inliers + " points) - le virtuel suit votre téléphone";
-    }
-
-    function demarrerGyro() {
-      boutonGyro.style.display = "none";
-      ecouterGyro();
-      ouvrirCamera();
-    }
-
-    document.getElementById("localiser").addEventListener("click", seLocaliser);
-    document.getElementById("passer").addEventListener("click", () => {
-      fermerCamera();
-      capRef = gyro ? gyro.alpha : null;
-      camera.position.copy(DEPART);
-      info.textContent = "Sans localisation : départ au centre - doigt posé : avancer";
-    });
-
-    if (estMobile) {
-      piece.initialized.then(() => {
-        info.textContent = "Pièce chargée - Mode gyroscope, ou START AR (mode marche)";
-        boutonGyro.style.display = "block";
-      });
-      boutonGyro.addEventListener("click", demarrerGyro);
-      renderer.domElement.addEventListener("touchstart", () => { doigtPose = true; });
-      renderer.domElement.addEventListener("touchend",   () => { doigtPose = false; });
-      renderer.domElement.addEventListener("touchcancel",() => { doigtPose = false; });
-    } else {
-      piece.initialized.then(() => { info.textContent = "Cliquez sur la pièce pour entrer"; });
-    }
-
-    // Angles du téléphone -> rotation de la caméra
-    const euler = new THREE.Euler();
-    const qCorrection = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5));
-    const qEcran = new THREE.Quaternion();
-    const axeZ = new THREE.Vector3(0, 0, 1);
-
-    function orienterCameraAvecGyro() {
-      const alpha = (gyro.alpha - capRef) * DEG;
-      const beta = gyro.beta * DEG;
-      const gamma = gyro.gamma * DEG;
-      const orientationEcran = ((screen.orientation && screen.orientation.angle) || 0) * DEG;
-      euler.set(beta, alpha, -gamma, "YXZ");
-      camera.quaternion.setFromEuler(euler);
-      camera.quaternion.multiply(qCorrection);
-      camera.quaternion.multiply(qEcran.setFromAxisAngle(axeZ, -orientationEcran));
-    }
-
-    addEventListener("resize", () => {
-      camera.aspect = innerWidth / innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(innerWidth, innerHeight);
-    });
-
-    // ---------- Boucle ----------
-    const devant = new THREE.Vector3();
-    let avant = performance.now();
-    renderer.setAnimationLoop(() => {
-      const maintenant = performance.now();
-      const dt = Math.min((maintenant - avant) / 1000, 0.1);
-      avant = maintenant;
-
-      if (renderer.xr.isPresenting) {
-        voile.position.copy(camera.position);
-      } else if (estMobile) {
-        if (gyro && capRef !== null) orienterCameraAvecGyro();
-        if (doigtPose && gyro) {
-          camera.getWorldDirection(devant);
-          devant.y = 0;
-          if (devant.lengthSq() > 0.0001) {
-            devant.normalize();
-            camera.position.addScaledVector(devant, VITESSE_MOBILE * dt);
-          }
+      #passer {
+        background: rgba(80, 80, 80, 0.9) !important;
+      }
+      #reglages {
+        position: absolute;
+        bottom: 90px;
+        left: 0;
+        right: 0;
+        text-align: center;
+        display: none;
+      }
+    </style>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+          "@sparkjsdev/spark": "https://sparkjs.dev/releases/spark/2.4.0/spark.module.js"
         }
-        bloquerMurs(camera.position);
-        camera.position.y = YEUX;
-      } else if (controlesPC.isLocked) {
-        const course = (touches["ShiftLeft"] || touches["ShiftRight"]) ? 2 : 1;
-        const pas = VITESSE * course * dt;
-        if (touches["KeyW"]) controlesPC.moveForward(pas);
-        if (touches["KeyS"]) controlesPC.moveForward(-pas);
-        if (touches["KeyD"]) controlesPC.moveRight(pas);
-        if (touches["KeyA"]) controlesPC.moveRight(-pas);
-        bloquerMurs(camera.position);
-        camera.position.y = YEUX;
       }
-      renderer.render(scene, camera);
-    });
-  </script>
-</body>
+    </script>
+  </head>
+  <body>
+    <div id="info">Chargement de la pièce...</div>
+    <button id="demarrer">Mode gyroscope</button>
+    <video id="video" playsinline muted></video>
+    <div id="panneauLoc">
+      <button id="localiser">Me localiser</button>
+      <button id="passer">Passer</button>
+    </div>
+    <div id="reglages">
+      <button id="echMoins">Échelle −</button>
+      <button id="echPlus">Échelle +</button>
+    </div>
+    <script type="module">
+      import * as THREE from "three";
+      import { PointerLockControls } from "three/addons/controls/PointerLockControls.js";
+      import { ARButton } from "three/addons/webxr/ARButton.js";
+      import { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
+
+      // ---------- Réglages ----------
+      const SOL = -3.43;
+      const HAUTEUR_PIECE = 7.77;
+      const YEUX = SOL + 0.52 * HAUTEUR_PIECE;
+      const DEPART = new THREE.Vector3(-0.52, YEUX, -0.09); // centre de la pièce (4 murs)
+      const VITESSE = 3.5;
+      const VITESSE_MOBILE = 2.0;
+      const MARGE_MUR = 0.6;
+      const CHAMP_CAMERA = 70; // angle de vue supposé de la caméra du téléphone (degrés)
+      let UNITES_PAR_METRE = 3.5;
+
+      const estMobile = matchMedia("(pointer: coarse)").matches;
+      const FICHIER = estMobile
+        ? "splats/colibrimo_splat_mobile.ply"
+        : "splats/colibrimo_splat_v3.ply";
+
+      const info = document.getElementById("info");
+      const boutonGyro = document.getElementById("demarrer");
+      const reglages = document.getElementById("reglages");
+      const video = document.getElementById("video");
+      const panneauLoc = document.getElementById("panneauLoc");
+
+      // ---------- Scène ----------
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.01, 1000);
+      const renderer = new THREE.WebGLRenderer({ alpha: true });
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+      renderer.setSize(innerWidth, innerHeight);
+      renderer.xr.enabled = true;
+      renderer.xr.setReferenceSpaceType("local");
+      renderer.xr.setFramebufferScaleFactor(0.7);
+      document.body.appendChild(renderer.domElement);
+
+      const spark = new SparkRenderer({ renderer });
+      scene.add(spark);
+
+      const monde = new THREE.Group();
+      scene.add(monde);
+
+      const piece = new SplatMesh({ url: FICHIER });
+      piece.quaternion.set(1, 0, 0, 0);
+      monde.add(piece);
+
+      camera.position.copy(DEPART);
+
+      const voile = new THREE.Mesh(
+        new THREE.SphereGeometry(50, 32, 16),
+        new THREE.MeshBasicMaterial({
+          color: 0x000000,
+          side: THREE.BackSide,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+        }),
+      );
+      voile.renderOrder = -1;
+      voile.visible = false;
+      scene.add(voile);
+
+      // ---------- Murs ----------
+      let murs = [];
+      fetch("entites.json")
+        .then((r) => r.json())
+        .then((s) => {
+          murs = s.entites
+            .filter((e) => e.id.startsWith("WALL_"))
+            .map((e) => ({
+              normale: new THREE.Vector3(e.normale[0], -e.normale[1], -e.normale[2]),
+              position: e.position,
+            }));
+        })
+        .catch((err) => console.error("Impossible de lire entites.json :", err));
+
+      function bloquerMurs(p) {
+        for (const mur of murs) {
+          const distance = mur.normale.dot(p) - mur.position;
+          if (distance < MARGE_MUR) p.addScaledVector(mur.normale, MARGE_MUR - distance);
+        }
+      }
+
+      // =====================================================================
+      //  MODE MARCHE (ARCore / WebXR)
+      // =====================================================================
+      function placerMonde() {
+        const s = 1 / UNITES_PAR_METRE;
+        monde.scale.setScalar(s);
+        monde.position.copy(DEPART).multiplyScalar(-s);
+        info.textContent = "Mode marche - échelle : " + UNITES_PAR_METRE.toFixed(2) + " unités/m";
+      }
+      renderer.xr.addEventListener("sessionstart", () => {
+        placerMonde();
+        voile.visible = true;
+        boutonGyro.style.display = "none";
+        reglages.style.display = "block";
+      });
+      renderer.xr.addEventListener("sessionend", () => {
+        monde.scale.setScalar(1);
+        monde.position.set(0, 0, 0);
+        voile.visible = false;
+        reglages.style.display = "none";
+        camera.position.copy(DEPART);
+        info.textContent = "Mode marche terminé";
+      });
+      document.getElementById("echPlus").addEventListener("click", () => {
+        UNITES_PAR_METRE *= 1.1;
+        placerMonde();
+      });
+      document.getElementById("echMoins").addEventListener("click", () => {
+        UNITES_PAR_METRE /= 1.1;
+        placerMonde();
+      });
+      if (estMobile) {
+        document.body.appendChild(
+          ARButton.createButton(renderer, {
+            optionalFeatures: ["dom-overlay"],
+            domOverlay: { root: document.body },
+          }),
+        );
+      }
+
+      // =====================================================================
+      //  MODE PC
+      // =====================================================================
+      const touches = {};
+      let controlesPC = null;
+      if (!estMobile) {
+        controlesPC = new PointerLockControls(camera, document.body);
+        document.body.addEventListener("click", () => controlesPC.lock());
+        controlesPC.addEventListener("lock", () => {
+          info.textContent =
+            "Souris : regarder - Z Q S D : marcher - Maj : courir - Échap : quitter";
+        });
+        controlesPC.addEventListener("unlock", () => {
+          info.textContent = "Cliquez sur la pièce pour entrer";
+        });
+        addEventListener("keydown", (e) => {
+          touches[e.code] = true;
+        });
+        addEventListener("keyup", (e) => {
+          touches[e.code] = false;
+        });
+      }
+
+      // =====================================================================
+      //  MODE GYROSCOPE + LOCALISATION
+      // =====================================================================
+      let gyro = null;
+      let capRef = null; // angle du gyroscope qui correspond à "regarder vers -Z" dans la pièce
+      let doigtPose = false;
+      let flux = null; // flux vidéo de la caméra
+      const DEG = Math.PI / 180;
+
+      function ecouterGyro() {
+        if (
+          typeof DeviceOrientationEvent !== "undefined" &&
+          typeof DeviceOrientationEvent.requestPermission === "function"
+        ) {
+          DeviceOrientationEvent.requestPermission().catch(() => {});
+        }
+        addEventListener("deviceorientation", (e) => {
+          if (e.alpha === null) return;
+          gyro = { alpha: e.alpha, beta: e.beta, gamma: e.gamma };
+          if (capRef === null) capRef = e.alpha;
+        });
+      }
+
+      async function ouvrirCamera() {
+        try {
+          flux = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: "environment" },
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
+            },
+            audio: false,
+          });
+          video.srcObject = flux;
+          await video.play();
+          video.style.display = "block";
+          panneauLoc.style.display = "block";
+          info.textContent =
+            "Visez la pièce (meubles, objets au mur) puis appuyez sur « Me localiser »";
+        } catch (err) {
+          info.textContent = "Caméra inaccessible (" + err.name + ") : démarrage au centre";
+          console.error(err);
+        }
+      }
+
+      function fermerCamera() {
+        if (flux) flux.getTracks().forEach((t) => t.stop());
+        flux = null;
+        video.style.display = "none";
+        panneauLoc.style.display = "none";
+      }
+
+      async function seLocaliser() {
+        if (!gyro) {
+          info.textContent = "Gyroscope pas encore prêt, bougez un peu le téléphone et réessayez";
+          return;
+        }
+        // 1. On note l'angle du gyroscope AU MOMENT de la photo
+        const alphaPhoto = gyro.alpha;
+
+        // 2. Image de la caméra -> JPEG
+        const toile = document.createElement("canvas");
+        toile.width = video.videoWidth;
+        toile.height = video.videoHeight;
+        toile.getContext("2d").drawImage(video, 0, 0);
+        const photo = await new Promise((ok) => toile.toBlob(ok, "image/jpeg", 0.92));
+
+        // 3. Envoi au serveur
+        info.textContent = "Localisation en cours...";
+        const formulaire = new FormData();
+        formulaire.append("photo", photo, "photo.jpg");
+        formulaire.append("champ", CHAMP_CAMERA);
+        let r;
+        try {
+          const reponse = await fetch("/api/localiser", { method: "POST", body: formulaire });
+          r = await reponse.json();
+        } catch (err) {
+          info.textContent = "Serveur injoignable : réessayez";
+          return;
+        }
+
+        // 4. Résultat
+        if (!r.bonne_piece) {
+          info.textContent =
+            "❌ " + r.message + " (" + r.inliers + " points) - visez d'autres objets et réessayez";
+          return;
+        }
+        // Position : celle du téléphone dans la pièce (hauteur des yeux gardée fixe)
+        camera.position.set(r.position_web[0], YEUX, r.position_web[2]);
+        // Direction : angle horizontal du regard dans la pièce (0 = regarder vers -Z)
+        const [dx, , dz] = r.regard_web;
+        const capPiece = Math.atan2(-dx, -dz) / DEG;
+        // On décale le gyroscope pour que "maintenant" corresponde à cette direction
+        capRef = alphaPhoto - capPiece;
+
+        fermerCamera();
+        info.textContent =
+          "✅ Pièce reconnue (" + r.inliers + " points) - le virtuel suit votre téléphone";
+      }
+
+      function demarrerGyro() {
+        boutonGyro.style.display = "none";
+        ecouterGyro();
+        ouvrirCamera();
+      }
+
+      document.getElementById("localiser").addEventListener("click", seLocaliser);
+      document.getElementById("passer").addEventListener("click", () => {
+        fermerCamera();
+        capRef = gyro ? gyro.alpha : null;
+        camera.position.copy(DEPART);
+        info.textContent = "Sans localisation : départ au centre - doigt posé : avancer";
+      });
+
+      if (estMobile) {
+        piece.initialized.then(() => {
+          info.textContent = "Pièce chargée - Mode gyroscope, ou START AR (mode marche)";
+          boutonGyro.style.display = "block";
+        });
+        boutonGyro.addEventListener("click", demarrerGyro);
+        renderer.domElement.addEventListener("touchstart", () => {
+          doigtPose = true;
+        });
+        renderer.domElement.addEventListener("touchend", () => {
+          doigtPose = false;
+        });
+        renderer.domElement.addEventListener("touchcancel", () => {
+          doigtPose = false;
+        });
+      } else {
+        piece.initialized.then(() => {
+          info.textContent = "Cliquez sur la pièce pour entrer";
+        });
+      }
+
+      // Angles du téléphone -> rotation de la caméra
+      const euler = new THREE.Euler();
+      const qCorrection = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5));
+      const qEcran = new THREE.Quaternion();
+      const axeZ = new THREE.Vector3(0, 0, 1);
+
+      function orienterCameraAvecGyro() {
+        const alpha = (gyro.alpha - capRef) * DEG;
+        const beta = gyro.beta * DEG;
+        const gamma = gyro.gamma * DEG;
+        const orientationEcran = ((screen.orientation && screen.orientation.angle) || 0) * DEG;
+        euler.set(beta, alpha, -gamma, "YXZ");
+        camera.quaternion.setFromEuler(euler);
+        camera.quaternion.multiply(qCorrection);
+        camera.quaternion.multiply(qEcran.setFromAxisAngle(axeZ, -orientationEcran));
+      }
+
+      addEventListener("resize", () => {
+        camera.aspect = innerWidth / innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(innerWidth, innerHeight);
+      });
+
+      // ---------- Boucle ----------
+      const devant = new THREE.Vector3();
+      let avant = performance.now();
+      renderer.setAnimationLoop(() => {
+        const maintenant = performance.now();
+        const dt = Math.min((maintenant - avant) / 1000, 0.1);
+        avant = maintenant;
+
+        if (renderer.xr.isPresenting) {
+          voile.position.copy(camera.position);
+        } else if (estMobile) {
+          if (gyro && capRef !== null) orienterCameraAvecGyro();
+          if (doigtPose && gyro) {
+            camera.getWorldDirection(devant);
+            devant.y = 0;
+            if (devant.lengthSq() > 0.0001) {
+              devant.normalize();
+              camera.position.addScaledVector(devant, VITESSE_MOBILE * dt);
+            }
+          }
+          bloquerMurs(camera.position);
+          camera.position.y = YEUX;
+        } else if (controlesPC.isLocked) {
+          const course = touches["ShiftLeft"] || touches["ShiftRight"] ? 2 : 1;
+          const pas = VITESSE * course * dt;
+          if (touches["KeyW"]) controlesPC.moveForward(pas);
+          if (touches["KeyS"]) controlesPC.moveForward(-pas);
+          if (touches["KeyD"]) controlesPC.moveRight(pas);
+          if (touches["KeyA"]) controlesPC.moveRight(-pas);
+          bloquerMurs(camera.position);
+          camera.position.y = YEUX;
+        }
+        renderer.render(scene, camera);
+      });
+    </script>
+  </body>
 </html>
