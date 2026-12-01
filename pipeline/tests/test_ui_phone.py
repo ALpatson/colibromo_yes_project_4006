@@ -188,6 +188,33 @@ def test_delete_room_removes_everything_of_it(phone):
     assert call(port, "DELETE", "/api/v1/scenes/../")[0] in (400, 404)
 
 
+def test_afters_are_listed_and_opened_next_to_the_room(phone):
+    port, tmp_path, _ = phone
+    run_dir = tmp_path / "data" / "runs" / "k"
+    write_manifest(run_dir, {"export": {"status": "succeeded"}}, status="succeeded")
+    (run_dir / "scene.ply").write_bytes(b"b" * 10)
+    (run_dir / "cameras.json").write_text("{}")
+    (run_dir / "after").mkdir()
+    (run_dir / "after" / "scene.ply").write_bytes(b"a" * 5)
+    (run_dir / "after" / "renovation.json").write_text('{"text": "white walls"}')
+    (run_dir / "edits" / "sage-wall").mkdir(parents=True)
+    (run_dir / "edits" / "sage-wall" / "scene.ply").write_bytes(b"e" * 3)
+    (run_dir / "edits" / "checks").mkdir()  # not an edit: no scene.ply
+
+    status, scene = call(port, "GET", "/api/v1/scenes/k/")
+    assert scene["afters"] == [
+        {"id": "after", "name": "white walls", "kind": "renovation"},
+        {"id": "edits/sage-wall", "name": "sage wall", "kind": "edit"},
+    ]
+    status, variant = call(port, "GET", "/api/v1/variants/k/?after=edits%2Fsage-wall")
+    assert status == 200 and variant["kind"] == "after" and variant["size_bytes"] == 13
+    assert variant["viewer_url"].endswith("?run=runs/k&after=runs/k/edits/sage-wall")
+    copied = tmp_path / "viewer" / "public" / "runs" / "k" / "edits" / "sage-wall"
+    assert (copied / "scene.ply").read_bytes() == b"e" * 3
+    for bad in ("..%2F..%2Fsecret", "edits%2Fchecks", "nope"):
+        assert call(port, "GET", f"/api/v1/variants/k/?after={bad}")[0] == 404
+
+
 def test_variant_copies_to_viewer_and_gives_its_address(phone):
     port, tmp_path, _ = phone
     run_dir = tmp_path / "data" / "runs" / "k"

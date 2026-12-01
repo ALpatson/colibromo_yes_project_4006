@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
@@ -15,30 +15,48 @@ type ViewerEvent =
   | { type: "loaded" }
   | { type: "error"; message: string };
 
-const mb = (n: number) => (n / 1024 / 1024).toFixed(0);
+type Version = "before" | "after";
 
-/** The 3D room (PRD R6.2-7): the web viewer full screen in a WebView. */
+const mb = (n: number) => (n / 1024 / 1024).toFixed(0);
+const palette = Colors.light;
+
+/**
+ * The 3D room (PRD R6.2-7): the web viewer full screen in a WebView. With
+ * `after` (one of the room's renovated versions), both are loaded in the same
+ * place and a Before / After switch flips between them where you stand.
+ */
 export default function ViewerScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, after, name } = useLocalSearchParams<{ id: string; after?: string; name?: string }>();
   const insets = useSafeAreaInsets();
+  // <object>: react-native-webview's default type parameter (undefined) would make its props `never`.
+  const web = useRef<WebView<object>>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [status, setStatus] = useState("Preparing the room on the laptop…");
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [version, setVersion] = useState<Version>("before");
 
   useEffect(() => {
     (async () => {
       try {
         const server = await loadServer();
         if (!server) throw new Error("Not connected to the laptop.");
-        const variant = await api.variant(server, id);
+        const variant = await api.variant(server, id, after);
         setStatus(`Downloading the room (${mb(variant.size_bytes)} MB)…`);
         setUrl(variant.viewer_url);
       } catch (err) {
         setError(String(err instanceof Error ? err.message : err));
       }
     })();
-  }, [id]);
+  }, [id, after]);
+
+  /** Show the room before or after in the viewer (it keeps where you stand). */
+  function show(next: Version) {
+    setVersion(next);
+    web.current?.injectJavaScript(
+      `window.roomViewer && window.roomViewer.setVersion("${next}"); true;`,
+    );
+  }
 
   function onMessage(event: WebViewMessageEvent) {
     let message: ViewerEvent;
@@ -47,8 +65,10 @@ export default function ViewerScreen() {
     } catch {
       return;
     }
-    if (message.type === "loaded") setLoaded(true);
-    else if (message.type === "error") setError(message.message);
+    if (message.type === "loaded") {
+      setLoaded(true);
+      if (after) show(version); // the viewer opens on "after"; start where the switch says
+    } else if (message.type === "error") setError(message.message);
     else if (message.stage === "decode") setStatus("Preparing the 3D view…");
     else if (message.total > 0)
       setStatus(
@@ -61,6 +81,7 @@ export default function ViewerScreen() {
       <StatusBar hidden={loaded} style="dark" />
       {url && (
         <WebView
+          ref={web}
           source={{ uri: url }}
           style={styles.web}
           onMessage={onMessage}
@@ -82,19 +103,49 @@ export default function ViewerScreen() {
             <Text style={styles.error}>{error}</Text>
           ) : (
             <>
-              <ActivityIndicator color={Colors.light.accent} size="large" />
+              <ActivityIndicator color={palette.accent} size="large" />
               <Text style={styles.status}>{status}</Text>
             </>
           )}
         </View>
       )}
-      <Pressable
-        onPress={() => router.back()}
-        hitSlop={12}
-        style={[styles.back, { top: insets.top + Spacing.two, left: insets.left + Spacing.three }]}
+
+      <View
+        style={[
+          styles.topBar,
+          { top: insets.top + Spacing.two, left: insets.left + Spacing.three },
+        ]}
+        pointerEvents="box-none"
       >
-        <Text style={styles.backText}>‹ Rooms</Text>
-      </Pressable>
+        <Pressable onPress={() => router.back()} hitSlop={12} style={styles.pill}>
+          <Text style={styles.pillText}>‹ Back</Text>
+        </Pressable>
+        {after && name && (
+          <View style={[styles.pill, styles.name]}>
+            <Text style={styles.pillText} numberOfLines={1}>
+              {name[0].toUpperCase() + name.slice(1)}
+            </Text>
+          </View>
+        )}
+      </View>
+
+      {after && loaded && (
+        <View style={[styles.switch, { top: insets.top + 64 }]} accessibilityRole="tablist">
+          {(["before", "after"] as const).map((v) => (
+            <Pressable
+              key={v}
+              onPress={() => show(v)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: version === v }}
+              style={[styles.option, version === v && { backgroundColor: palette.accent }]}
+            >
+              <Text style={[styles.optionText, { color: version === v ? "#fff" : palette.text }]}>
+                {v === "before" ? "Before" : "After"}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
     </View>
   );
 }
@@ -112,16 +163,28 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: Spacing.three,
     padding: Spacing.four,
-    backgroundColor: Colors.light.background, // light while loading; the 3D room is dark
+    backgroundColor: palette.background, // light while loading; the 3D room is dark
   },
-  status: { color: Colors.light.text, fontSize: 16, textAlign: "center" },
-  error: { color: Colors.light.danger, fontSize: 16, textAlign: "center", lineHeight: 22 },
-  back: {
+  status: { color: palette.text, fontSize: 16, textAlign: "center" },
+  error: { color: palette.danger, fontSize: 16, textAlign: "center", lineHeight: 22 },
+  topBar: { position: "absolute", right: Spacing.three, flexDirection: "row", gap: Spacing.two },
+  pill: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 18,
+    backgroundColor: "rgba(255,255,255,0.92)",
+  },
+  name: { flexShrink: 1, marginLeft: "auto" },
+  pillText: { color: palette.text, fontSize: 15, fontWeight: "600" },
+  switch: {
     position: "absolute",
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-    backgroundColor: "rgba(0,0,0,0.5)",
+    alignSelf: "center",
+    flexDirection: "row",
+    gap: 4,
+    padding: 4,
+    borderRadius: 14,
+    backgroundColor: "rgba(255,255,255,0.92)",
   },
-  backText: { color: "#fff", fontSize: 16, fontWeight: "600" },
+  option: { paddingVertical: 11, paddingHorizontal: 26, borderRadius: 11 },
+  optionText: { fontSize: 16, fontWeight: "700" },
 });

@@ -210,6 +210,45 @@ export default function SceneScreen() {
 
         <JobPanel job={scene.job} theme={theme} />
 
+        {scene.afters.length > 0 && (
+          <View>
+            <Text style={[styles.section, { color: theme.text }]}>Renovations</Text>
+            <Text style={[styles.note, { color: theme.textSecondary }]}>
+              This room with changes, in the same place. Compare to switch between before and after.
+            </Text>
+            {scene.afters.map((after) => (
+              <Pressable
+                key={after.id}
+                onPress={() =>
+                  router.push({
+                    pathname: "/viewer/[id]",
+                    params: { id, after: after.id, name: after.name },
+                  })
+                }
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.afterRow,
+                  { borderColor: theme.border, opacity: pressed ? 0.6 : 1 },
+                ]}
+              >
+                {/* Half plaster, half blue: "before | after" */}
+                <View style={[styles.swatch, { backgroundColor: theme.field }]}>
+                  <View style={[styles.swatchAfter, { backgroundColor: theme.accent }]} />
+                </View>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={[styles.afterName, { color: theme.text }]} numberOfLines={2}>
+                    {after.name[0].toUpperCase() + after.name.slice(1)}
+                  </Text>
+                  <Text style={{ color: theme.textSecondary, fontSize: 14 }}>
+                    {after.kind === "renovation" ? "Renovation" : "3D edit"}
+                  </Text>
+                </View>
+                <Text style={[styles.compare, { color: theme.accent }]}>Compare</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+
         <View style={styles.rule}>
           <Ruler theme={theme} />
           {TOP_DOWN.map((label) => (
@@ -580,6 +619,19 @@ const styles = StyleSheet.create({
   panelTitle: { fontSize: 17, fontWeight: "700" },
   recover: { flexDirection: "row", alignItems: "center", gap: Spacing.one, flexWrap: "wrap" },
   tipsToggle: { fontSize: 16, fontWeight: "600" },
+  section: { fontSize: 19, fontWeight: "700" },
+  note: { fontSize: 14, lineHeight: 19, marginTop: 2, marginBottom: Spacing.two },
+  afterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  swatch: { width: 44, height: 44, borderRadius: 10, overflow: "hidden" },
+  swatchAfter: { position: "absolute", top: 0, bottom: 0, left: 22, right: 0 },
+  afterName: { fontSize: 17, fontWeight: "600" },
+  compare: { fontSize: 15, fontWeight: "700" },
   delete: { marginTop: Spacing.five, alignSelf: "center", padding: Spacing.two },
   deleteText: { fontSize: 16, fontWeight: "600" },
   footer: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: 22, gap: 10 },

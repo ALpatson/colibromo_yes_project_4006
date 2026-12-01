@@ -6,10 +6,12 @@ Expo SDK 58 + TypeScript + Expo Router, run in **Expo Go** (no native build need
 |---|---|---|
 | Rooms: the laptop's rooms and their status | `src/app/index.tsx` | 1 |
 | New room: its name | `src/app/new.tsx` | 2 |
-| Room: filming tips, the three videos (film or choose), upload with progress, processing, *Open in 3D* | `src/app/scene/[id].tsx` | 3, 5, 6 |
+| Room: filming tips, the three videos (film or choose), upload with progress, processing, *Open in 3D*, its renovations with *Compare*, *Delete room* | `src/app/scene/[id].tsx` | 3, 5, 6 |
 | Filming one height (`expo-camera`), with a "Too fast: turn slower" warning from the gyroscope (`expo-sensors`, above 1 rad/s) | `src/app/capture.tsx` | 4 |
 | Laptop connection: address + pairing code | `src/app/settings.tsx` | R6.3 |
-| 3D room: the web viewer full screen (WebView) | `src/app/viewer/[id].tsx` | 7 |
+| 3D room: the web viewer full screen (WebView); from *Compare*, a Before / After switch that flips between the room and a renovated version where you stand | `src/app/viewer/[id].tsx` | 7 |
+
+A room's renovated versions ("afters") are found on the laptop next to its run: `runs/<room>/after/` (`cpipe renovate`, D-031) and `runs/<room>/edits/<name>/` (`cpipe edit`, D-030). Both are splats in the same coordinates as the room, so the viewer loads both and only switches which one is drawn.
 
 Look: colours of a renovation site (plaster, graphite, chalk-line blue, oak; `src/constants/theme.ts`, always light, also in dark mode), short forms as sheets from the bottom (`src/components/sheet.tsx`), and the three filming heights drawn as a measuring rule: on the room screen, the filming screen, and as three marks per room in the rooms list (`src/components/mini-heights.tsx`).
 

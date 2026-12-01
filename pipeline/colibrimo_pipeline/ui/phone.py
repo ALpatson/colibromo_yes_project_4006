@@ -19,12 +19,14 @@ Routes::
     DELETE /api/v1/scenes/{id}/             the room's videos, run, viewer copy, Colab files
     POST /api/v1/scenes/{id}/jobs/          {"preset"} -> start the room's run
     GET  /api/v1/jobs/{id}/                 status, current step, progress
-    GET  /api/v1/variants/{id}/             copies the result to the viewer -> its URL
+    GET  /api/v1/variants/{id}/             copies the result to the viewer -> its URL;
+                                            ?after=<one of the scene's afters>: both, to compare
 """
 
 from __future__ import annotations
 
 import hmac
+import json
 import secrets
 import shutil
 import socket
@@ -168,6 +170,37 @@ def scene_summary(runner: Runner, room: str) -> dict[str, Any]:
     }
 
 
+def _read_json(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def room_afters(run_dir: Path) -> list[dict[str, Any]]:
+    """The room's "after" versions, each a splat in the same coordinates as its
+    scene.ply: the renovation (``after/``, cpipe renovate, D-031) and 3D edits
+    (``edits/<name>/``, cpipe edit, D-030). ``id`` is the folder in the run."""
+    run_dir = Path(run_dir)
+    afters = []
+    if (run_dir / "after" / "scene.ply").is_file():
+        text = _read_json(run_dir / "after" / "renovation.json").get("text")
+        afters.append(
+            {"id": "after", "name": text or "Renovation", "kind": "renovation"}
+        )
+    for folder in sorted((run_dir / "edits").glob("*/scene.ply")):
+        name = _read_json(folder.parent / "edit.json").get("name") or folder.parent.name
+        afters.append(
+            {
+                "id": f"edits/{folder.parent.name}",
+                "name": str(name).replace("_", " ").replace("-", " "),
+                "kind": "edit",
+            }
+        )
+    return afters
+
+
 def delete_room(runner: Runner, viewer_dir: Path | None, room: str) -> None:
     """Delete everything of a room on this computer: its uploaded videos, its run
     folder (frames, COLMAP, splat, renovation), its copy in the viewer and its
@@ -278,6 +311,7 @@ class PhoneHandler(JsonHandler):
                     for v in list_videos(runner.uploads_dir, room)
                 ]
                 scene["job"] = job_summary(runner, room)
+                scene["afters"] = room_afters(runner.run_dir(room))
                 self._json(scene)
             elif route and len(route) == 2 and route[0] == "jobs":
                 self._json(job_summary(runner, self._existing_room(route[1])))
@@ -290,17 +324,30 @@ class PhoneHandler(JsonHandler):
 
     def _variant(self, room: str) -> dict[str, Any]:
         """The room's splat, copied into the viewer; its URL on this computer's
-        network address (the one the phone reached us on)."""
+        network address (the one the phone reached us on). With ``?after=<id>``
+        (one of the room's afters) the viewer gets that version too, to switch."""
         if self.app.viewer_dir is None:
             raise UserError("No viewer folder configured (cpipe ui --viewer DIR).")
         run_dir = self.app.runner.run_dir(room)
         copy_to_viewer(run_dir, self.app.viewer_dir, room)
         address = self.connection.getsockname()[0]
+        url = f"http://{address}:{self.app.viewer_port}/?run=runs/{room}"
+        size = (run_dir / "scene.ply").stat().st_size
+        after = self._query().get("after")
+        if after:
+            # Only the room's own afters: the id never becomes an arbitrary path.
+            if after not in {a["id"] for a in room_afters(run_dir)}:
+                raise NotFound
+            target = Path(self.app.viewer_dir) / "public" / "runs" / room / after
+            target.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(run_dir / after / "scene.ply", target / "scene.ply")
+            url += f"&after=runs/{room}/{after}"
+            size += (target / "scene.ply").stat().st_size
         return {
             "id": room,
-            "kind": "before",
-            "viewer_url": f"http://{address}:{self.app.viewer_port}/?run=runs/{room}",
-            "size_bytes": (run_dir / "scene.ply").stat().st_size,
+            "kind": "after" if after else "before",
+            "viewer_url": url,
+            "size_bytes": size,
         }
 
     def do_POST(self) -> None:  # noqa: N802

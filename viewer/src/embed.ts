@@ -11,6 +11,8 @@ export type ViewerEvent =
 declare global {
   interface Window {
     ReactNativeWebView?: { postMessage(message: string): void };
+    /** Set by main.ts once a room with a renovated version is loaded. */
+    roomViewer?: { setVersion(version: "before" | "after"): void };
   }
 }
 

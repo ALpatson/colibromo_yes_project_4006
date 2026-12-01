@@ -35,7 +35,15 @@ export type Job = {
   training: { step: number; total: number | null; splats: number | null } | null;
 };
 
-export type Variant = { id: string; kind: "before"; viewer_url: string; size_bytes: number };
+export type Variant = {
+  id: string;
+  kind: "before" | "after";
+  viewer_url: string;
+  size_bytes: number;
+};
+
+/** A renovated version of a room, in the same place: a renovation or a 3D edit. */
+export type After = { id: string; name: string; kind: "renovation" | "edit" };
 
 /** The phone's height while filming (docs/capture-guide.md: one video per height). */
 export type Label = "bottom" | "middle" | "up";
@@ -46,6 +54,7 @@ export const TOP_DOWN: Label[] = ["up", "middle", "bottom"];
 export type SceneDetail = Omit<SceneSummary, "videos"> & {
   videos: { name: string; size: number; label: Label | "" }[];
   job: Job;
+  afters: After[];
 };
 
 export class ApiError extends Error {
@@ -105,8 +114,12 @@ export const api = {
       body: JSON.stringify({ preset: "balanced" }),
     }),
   job: (server: Server, id: string) => request<Job>(server, `/jobs/${encodeURIComponent(id)}/`),
-  variant: (server: Server, id: string) =>
-    request<Variant>(server, `/variants/${encodeURIComponent(id)}/`),
+  /** The room in the viewer; with `after` (an After's id), that version too, to compare. */
+  variant: (server: Server, id: string, after?: string) =>
+    request<Variant>(
+      server,
+      `/variants/${encodeURIComponent(id)}/` + (after ? `?after=${encodeURIComponent(after)}` : ""),
+    ),
 };
 
 export const statusLabel: Record<JobStatus, string> = {

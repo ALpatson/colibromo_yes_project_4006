@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { SparkRenderer, isMobile } from "@sparkjsdev/spark";
+import { SparkRenderer, isMobile, type SplatMesh } from "@sparkjsdev/spark";
 import { loadConfig, publicUrl } from "./config";
 import { loadSplat } from "./splat";
 import { loadingOverlay } from "./loadingOverlay";
@@ -10,7 +10,7 @@ import { WalkArea } from "./walkArea";
 import { FirstPersonControls, isTouchDevice } from "./firstPerson";
 import { createDebugPanel } from "./debugPanel";
 import { Hotspots } from "./hotspots";
-import { createTourBar, type Mode } from "./tourBar";
+import { createTourBar, type Mode, type Version } from "./tourBar";
 import { runSnapshot, snapshotParams, sparkOptions } from "./snapshot";
 
 /** ?snap=<frame>: render one frame's exact view and download it (quality check). */
@@ -85,7 +85,7 @@ async function start() {
   const config = await loadConfig();
   loadingOverlay.show();
 
-  let splat;
+  let splat: SplatMesh;
   try {
     splat = await loadSplat(publicUrl(config.splats.before), loadingOverlay.progress);
   } catch (err) {
@@ -134,6 +134,23 @@ async function start() {
     }
     return;
   }
+
+  // Renovated scene (?after=...): trained on the same camera poses, so it is in
+  // the same coordinates and shares the room's levelling. Walk area, hotspots
+  // and eye height keep coming from the original scene.
+  let afterSplat: SplatMesh | null = null;
+  if (config.splats.after) {
+    try {
+      afterSplat = await loadSplat(publicUrl(config.splats.after), loadingOverlay.progress);
+    } catch (err) {
+      console.error(err);
+      loadingOverlay.error(`Renovated scene: ${err instanceof Error ? err.message : err}`);
+      return;
+    }
+    room.root.add(afterSplat);
+  }
+  let version: Version = afterSplat ? "after" : "before";
+  const shownSplat = () => (version === "after" && afterSplat) || splat;
 
   // Eye height, walk area, speed and start position all come from the cameras.
   const area = new WalkArea(room, cameras, config.player);
@@ -214,7 +231,25 @@ async function start() {
     flash(`Added "${hotspots.list[i].name}". Save it in the debug panel (C).`);
   }
 
-  const tourBar = createTourBar({ onMode: setMode, onPrev: () => step(-1), onNext: () => step(1) });
+  /** Show the original room or the renovated one (only one is drawn). */
+  function setVersion(v: Version) {
+    if (!afterSplat) return;
+    version = v;
+    splat.visible = v === "before";
+    afterSplat.visible = v === "after";
+    // Inside the mobile app, the app shows its own Before / After switch.
+    if (!window.ReactNativeWebView) tourBar.setVersion(v);
+    hudInfo = shInfo();
+  }
+  // The app switches with webView.injectJavaScript("window.roomViewer.setVersion('after')").
+  window.roomViewer = { setVersion };
+
+  const tourBar = createTourBar({
+    onMode: setMode,
+    onPrev: () => step(-1),
+    onNext: () => step(1),
+    onVersion: setVersion,
+  });
   tourBar.setHasHotspots(hotspots.list.length > 0);
 
   // Click / tap a marker to glide there.
@@ -232,6 +267,7 @@ async function start() {
   window.addEventListener("keydown", (e) => {
     if (e.target instanceof HTMLInputElement || !fp.enabled) return;
     if (e.code === "KeyH") addHotspot();
+    if (e.code === "KeyB") setVersion(version === "after" ? "before" : "after");
     // In tour mode the arrow keys step through the viewpoints.
     if (mode === "tour" && (e.code === "ArrowRight" || e.code === "ArrowLeft"))
       step(e.code === "ArrowRight" ? 1 : -1);
@@ -294,13 +330,18 @@ async function start() {
   }
 
   // Debug key: K cycles the spherical-harmonics level 3 → 0 → 1 → 2 → 3.
-  const shInfo = () =>
-    `${gpuInfo()}\n${splat.packedSplats?.numSplats.toLocaleString() ?? "?"} splats · SH ${splat.maxSh} (K)\nC: debug panel`;
+  function shInfo() {
+    const s = shownSplat();
+    const label = afterSplat ? ` (${version}, B to switch)` : "";
+    return `${gpuInfo()}\n${s.packedSplats?.numSplats.toLocaleString() ?? "?"} splats${label} · SH ${s.maxSh} (K)\nC: debug panel`;
+  }
+  setVersion(version);
   hudInfo = shInfo();
   window.addEventListener("keydown", (e) => {
     if (e.code === "KeyK") {
-      splat.maxSh = (splat.maxSh + 1) % 4;
-      splat.updateGenerator();
+      const s = shownSplat();
+      s.maxSh = (s.maxSh + 1) % 4;
+      s.updateGenerator();
       hudInfo = shInfo();
     }
   });

@@ -15,12 +15,12 @@ It prints the laptop's address and the **pairing code** (kept in `data/phone_cod
 | GET | `/api/v1/health/` | same | `{"status": "ok"}`, no code needed |
 | GET | `/api/v1/scenes/` | same | rooms, newest first: `id`, `name`, `videos`, `heights` (labels on the laptop), `status`, `ready` |
 | POST | `/api/v1/scenes/` | same | `{"name"}` → the new scene (201); 400 if the name is taken or invalid |
-| GET | `/api/v1/scenes/{id}/` | same | the scene, its `videos` (`name`, `size`, `label`) and `job` |
+| GET | `/api/v1/scenes/{id}/` | same | the scene, its `videos` (`name`, `size`, `label`), `job` and `afters` (renovated versions: `id`, `name`, `kind` "renovation" from `runs/<room>/after/` or "edit" from `runs/<room>/edits/<name>/`) |
 | DELETE | `/api/v1/scenes/{id}/` | same | deletes the room on the laptop: videos, run folder, viewer copy, Colab files → `{"deleted"}`; 409 while it runs |
 | PUT | `/api/v1/scenes/{id}/videos/{file}?label=bottom\|middle\|up` | presigned upload + `complete` | the video as the raw body (up to 8 GB) |
 | POST | `/api/v1/scenes/{id}/jobs/` | `complete` enqueues the job | `{"preset": "fast"\|"balanced"\|"quality"}` → starts the room's run (202); 409 if a run is going |
 | GET | `/api/v1/jobs/{id}/` | same | `status`, `current_step`, `progress` (0-1), `steps`, `error`, `training` (Brush step/splats) |
-| GET | `/api/v1/variants/{id}/` | same | copies the splat into the viewer; `viewer_url` on the laptop, `size_bytes` |
+| GET | `/api/v1/variants/{id}/` | same | copies the splat into the viewer; `viewer_url` on the laptop, `size_bytes`. `?after=<id>` (one of the scene's `afters`): that version too, `viewer_url` with `&after=`, `kind` "after"; 404 for anything else |
 
 Job `status`: `none` (never run), `running`, `succeeded`, `failed`, `waiting_for_colab` (stopped after COLMAP to train on Colab, D-020), `stopped` (e.g. `cpipe ui` was closed during the run). Not available yet: `POST /jobs/{id}/cancel/`.
 
