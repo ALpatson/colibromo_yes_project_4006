@@ -16,6 +16,8 @@ It prints the laptop's address and the **pairing code** (kept in `data/phone_cod
 | GET | `/api/v1/scenes/` | same | rooms, newest first: `id`, `name`, `videos`, `heights` (labels on the laptop), `status`, `ready` |
 | POST | `/api/v1/scenes/` | same | `{"name"}` → the new scene (201); 400 if the name is taken or invalid |
 | GET | `/api/v1/scenes/{id}/` | same | the scene, its `videos` (`name`, `size`, `label`), `job` and `afters` (renovated versions: `id`, `name`, `kind` "renovation" from `runs/<room>/after/` or "edit" from `runs/<room>/edits/<name>/`) |
+| GET | `/api/v1/scenes/{id}/thumbnail/` | a thumbnail URL on the scene | JPEG (720 px): the middle frame of the eye-height pass; 404 before frames exist. The list's `thumbnail` says whether there is one |
+| GET | `/api/v1/scenes/{id}/afters/{after}/preview/` | none yet | JPEG (960 px): one view, left half before, right half after (a renovation's frame and preview, or the first `before_after` sheet of a 3D edit); 404 unless `{after}` is one of the scene's afters with `preview` true |
 | DELETE | `/api/v1/scenes/{id}/` | same | deletes the room on the laptop: videos, run folder, viewer copy, Colab files → `{"deleted"}`; 409 while it runs |
 | PUT | `/api/v1/scenes/{id}/videos/{file}?label=bottom\|middle\|up` | presigned upload + `complete` | the video as the raw body (up to 8 GB) |
 | POST | `/api/v1/scenes/{id}/jobs/` | `complete` enqueues the job | `{"preset": "fast"\|"balanced"\|"quality"}` → starts the room's run (202); 409 if a run is going |

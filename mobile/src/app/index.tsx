@@ -1,14 +1,14 @@
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
-import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, type Label, type SceneSummary } from "@/api";
+import { api, type Label, pictures, type SceneSummary } from "@/api";
 import { MiniHeights } from "@/components/mini-heights";
 import { Spacing, type Palette } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { loadPending } from "@/pending";
-import { loadServer } from "@/settings";
+import { loadServer, type Server } from "@/settings";
 
 type Row = SceneSummary & { filmed: Label[] };
 
@@ -20,12 +20,14 @@ export default function RoomsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [needsServer, setNeedsServer] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [server, setServer] = useState<Server | null>(null); // for the room pictures
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
     try {
       const server = await loadServer();
       setNeedsServer(!server);
+      setServer(server);
       if (!server) return;
       const scenes = await api.scenes(server);
       // A height counts as filmed when it is on the laptop or waiting on this phone.
@@ -89,7 +91,7 @@ export default function RoomsScreen() {
             <Empty theme={theme} needsServer={needsServer} hasError={!!error} />
           )
         }
-        renderItem={({ item }) => <RoomRow room={item} theme={theme} />}
+        renderItem={({ item }) => <RoomRow room={item} server={server} theme={theme} />}
       />
       <View style={[styles.footer, { paddingBottom: insets.bottom + Spacing.three }]}>
         <Pressable
@@ -108,7 +110,7 @@ export default function RoomsScreen() {
   );
 }
 
-function RoomRow({ room, theme }: { room: Row; theme: Palette }) {
+function RoomRow({ room, server, theme }: { room: Row; server: Server | null; theme: Palette }) {
   const { text, colour } = describe(room, theme);
   return (
     <Pressable
@@ -118,7 +120,15 @@ function RoomRow({ room, theme }: { room: Row; theme: Palette }) {
         { borderColor: theme.border, opacity: pressed ? 0.6 : 1 },
       ]}
     >
-      <MiniHeights filmed={room.filmed} theme={theme} />
+      {/* A picture once the room has frames; before that, its three heights. */}
+      {server && room.thumbnail ? (
+        <Image
+          source={pictures.thumbnail(server, room.id)}
+          style={[styles.picture, { backgroundColor: theme.backgroundElement }]}
+        />
+      ) : (
+        <MiniHeights filmed={room.filmed} theme={theme} />
+      )}
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={[styles.name, { color: theme.text }]}>{room.name.replace(/_/g, " ")}</Text>
         <Text style={{ color: colour, fontSize: 14, fontWeight: room.ready ? "600" : "400" }}>
@@ -199,6 +209,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   name: { fontSize: 17, fontWeight: "600" },
+  picture: { width: 64, height: 48, borderRadius: 8 },
   chevron: { fontSize: 24 },
   empty: { paddingTop: Spacing.four, gap: Spacing.three },
   emptyTitle: { fontSize: 20, fontWeight: "700" },

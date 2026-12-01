@@ -15,6 +15,7 @@ export type SceneSummary = {
   heights: Label[]; // heights with a video on the laptop
   status: JobStatus;
   ready: boolean;
+  thumbnail: boolean; // a picture of the room exists (pictures.thumbnail)
 };
 
 export type Step = {
@@ -43,7 +44,12 @@ export type Variant = {
 };
 
 /** A renovated version of a room, in the same place: a renovation or a 3D edit. */
-export type After = { id: string; name: string; kind: "renovation" | "edit" };
+export type After = {
+  id: string;
+  name: string;
+  kind: "renovation" | "edit";
+  preview: boolean; // a before/after picture exists (pictures.after)
+};
 
 /** The phone's height while filming (docs/capture-guide.md: one video per height). */
 export type Label = "bottom" | "middle" | "up";
@@ -119,6 +125,23 @@ export const api = {
     request<Variant>(
       server,
       `/variants/${encodeURIComponent(id)}/` + (after ? `?after=${encodeURIComponent(after)}` : ""),
+    ),
+};
+
+/** Image sources for <Image>: pictures from the laptop, sent with the pairing code. */
+const picture = (server: Server, path: string) => ({
+  uri: `${baseUrl(server)}${path}`,
+  headers: { Authorization: `Bearer ${server.code.trim()}` },
+});
+export const pictures = {
+  /** A frame of the room's video. */
+  thumbnail: (server: Server, id: string) =>
+    picture(server, `/scenes/${encodeURIComponent(id)}/thumbnail/`),
+  /** One view of the room: left half as it is, right half renovated. */
+  after: (server: Server, id: string, after: string) =>
+    picture(
+      server,
+      `/scenes/${encodeURIComponent(id)}/afters/${after.split("/").map(encodeURIComponent).join("/")}/preview/`,
     ),
 };
 

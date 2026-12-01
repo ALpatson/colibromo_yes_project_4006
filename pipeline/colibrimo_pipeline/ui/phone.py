@@ -14,7 +14,9 @@ Routes::
     GET  /api/v1/health/
     GET  /api/v1/scenes/                    rooms, newest first
     POST /api/v1/scenes/                    {"name"} -> the new scene
-    GET  /api/v1/scenes/{id}/               scene, its videos and job
+    GET  /api/v1/scenes/{id}/               scene, its videos, job and afters
+    GET  /api/v1/scenes/{id}/thumbnail/     JPEG: a frame of the room
+    GET  /api/v1/scenes/{id}/afters/{after}/preview/   JPEG: one view, half before, half after
     PUT  /api/v1/scenes/{id}/videos/{file}?label=bottom|middle|up   raw body
     DELETE /api/v1/scenes/{id}/             the room's videos, run, viewer copy, Colab files
     POST /api/v1/scenes/{id}/jobs/          {"preset"} -> start the room's run
@@ -26,6 +28,7 @@ Routes::
 from __future__ import annotations
 
 import hmac
+import io
 import json
 import secrets
 import shutil
@@ -37,6 +40,8 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
+
+from PIL import Image
 
 from colibrimo_pipeline.errors import PipelineError
 from colibrimo_pipeline.pipeline import STEP_NAMES
@@ -167,7 +172,60 @@ def scene_summary(runner: Runner, room: str) -> dict[str, Any]:
         ),
         "status": job["status"],
         "ready": job["status"] == "succeeded",
+        "thumbnail": thumbnail_frame(run_dir) is not None,
     }
+
+
+# ---- pictures for the app -------------------------------------------------------------
+
+
+def thumbnail_frame(run_dir: Path) -> Path | None:
+    """The room's picture: the middle frame of its eye-height pass (else of all)."""
+    frames = sorted((Path(run_dir) / "colmap" / "images").glob("*.jpg"))
+    pool = [f for f in frames if f.name.startswith("middle_")] or frames
+    return pool[len(pool) // 2] if pool else None
+
+
+def _jpeg(image: Image.Image, width: int) -> bytes:
+    image = image.convert("RGB")
+    image.thumbnail((width, width))
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=82)
+    return out.getvalue()
+
+
+def thumbnail_jpeg(run_dir: Path) -> bytes | None:
+    frame = thumbnail_frame(run_dir)
+    if frame is None:
+        return None
+    with Image.open(frame) as image:
+        return _jpeg(image, 720)
+
+
+def after_preview_jpeg(run_dir: Path, after: str) -> bytes | None:
+    """One view of the room, left half as it is, right half renovated: a
+    renovation's frame and its preview (cpipe renovate), or the first
+    before|after picture of a 3D edit (two equal panels, cpipe edit)."""
+    run_dir = Path(run_dir)
+    if after == "after":
+        frame = _read_json(run_dir / "after" / "renovation.json").get("preview", {})
+        before = run_dir / "colmap" / "images" / str(frame.get("frame", ""))
+        renovated = run_dir / "after" / "preview.png"
+        if not (before.is_file() and renovated.is_file()):
+            return None
+        with Image.open(before) as b, Image.open(renovated) as a:
+            left, right = b.convert("RGB"), a.convert("RGB").resize(b.size)
+    else:
+        sheets = sorted((run_dir / after / "before_after").glob("*.jpg"))
+        if not sheets:
+            return None
+        with Image.open(sheets[0]) as sheet:
+            half = sheet.width // 2
+            left = sheet.crop((0, 0, half, sheet.height)).convert("RGB")
+            right = sheet.crop((half, 0, 2 * half, sheet.height)).convert("RGB")
+    width, height = left.size
+    left.paste(right.crop((width // 2, 0, width, height)), (width // 2, 0))
+    return _jpeg(left, 960)
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -197,6 +255,12 @@ def room_afters(run_dir: Path) -> list[dict[str, Any]]:
                 "name": str(name).replace("_", " ").replace("-", " "),
                 "kind": "edit",
             }
+        )
+    for after in afters:  # whether the app can ask for its before/after picture
+        after["preview"] = (
+            (run_dir / "after" / "preview.png").is_file()
+            if after["id"] == "after"
+            else any((run_dir / after["id"] / "before_after").glob("*.jpg"))
         )
     return afters
 
@@ -298,6 +362,29 @@ class PhoneHandler(JsonHandler):
                 scenes = [scene_summary(runner, r) for r in list_rooms(runner.data_dir)]
                 scenes.sort(key=lambda s: s["updated_at"], reverse=True)
                 self._json(scenes)
+            elif (
+                route
+                and len(route) == 3
+                and route[0] == "scenes"
+                and route[2] == "thumbnail"
+            ):
+                room = self._existing_room(route[1])
+                self._picture(thumbnail_jpeg(runner.run_dir(room)))
+            elif (
+                route
+                and len(route) >= 5
+                and route[0] == "scenes"
+                and route[2] == "afters"
+            ):
+                # /scenes/{id}/afters/{after id, may contain "/"}/preview/
+                room = self._existing_room(route[1])
+                after, last = "/".join(route[3:-1]), route[-1]
+                run_dir = runner.run_dir(room)
+                if last != "preview" or after not in {
+                    a["id"] for a in room_afters(run_dir)
+                }:
+                    raise NotFound
+                self._picture(after_preview_jpeg(run_dir, after))
             elif route and len(route) == 2 and route[0] == "scenes":
                 room = self._existing_room(route[1])
                 labels = read_labels(runner.uploads_dir, room)
@@ -321,6 +408,11 @@ class PhoneHandler(JsonHandler):
                 raise NotFound
 
         self._handle(action)
+
+    def _picture(self, jpeg: bytes | None) -> None:
+        if jpeg is None:
+            raise NotFound
+        self._send(HTTPStatus.OK, jpeg, "image/jpeg")
 
     def _variant(self, room: str) -> dict[str, Any]:
         """The room's splat, copied into the viewer; its URL on this computer's

@@ -1,10 +1,12 @@
 """cpipe ui --phone (D-025): the mobile app's API on the local network."""
 
 import http.client
+import io
 import json
 import threading
 
 import pytest
+from PIL import Image
 from test_ui import FakePipeline, write_manifest
 
 from colibrimo_pipeline.ui.jobs import Runner
@@ -203,8 +205,13 @@ def test_afters_are_listed_and_opened_next_to_the_room(phone):
 
     status, scene = call(port, "GET", "/api/v1/scenes/k/")
     assert scene["afters"] == [
-        {"id": "after", "name": "white walls", "kind": "renovation"},
-        {"id": "edits/sage-wall", "name": "sage wall", "kind": "edit"},
+        {"id": "after", "name": "white walls", "kind": "renovation", "preview": False},
+        {
+            "id": "edits/sage-wall",
+            "name": "sage wall",
+            "kind": "edit",
+            "preview": False,
+        },
     ]
     status, variant = call(port, "GET", "/api/v1/variants/k/?after=edits%2Fsage-wall")
     assert status == 200 and variant["kind"] == "after" and variant["size_bytes"] == 13
@@ -213,6 +220,65 @@ def test_afters_are_listed_and_opened_next_to_the_room(phone):
     assert (copied / "scene.ply").read_bytes() == b"e" * 3
     for bad in ("..%2F..%2Fsecret", "edits%2Fchecks", "nope"):
         assert call(port, "GET", f"/api/v1/variants/k/?after={bad}")[0] == 404
+
+
+def picture(port, path):
+    """GET a picture: (status, PIL image or None)."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    conn.request("GET", path, headers={"Authorization": f"Bearer {CODE}"})
+    response = conn.getresponse()
+    data = response.read()
+    conn.close()
+    if response.status != 200:
+        return response.status, None
+    assert response.getheader("Content-Type") == "image/jpeg"
+    return 200, Image.open(io.BytesIO(data)).convert("RGB")
+
+
+def test_thumbnail_and_before_after_pictures(phone):
+    port, tmp_path, _ = phone
+    run_dir = tmp_path / "data" / "runs" / "k"
+    write_manifest(run_dir, {"export": {"status": "succeeded"}}, status="succeeded")
+    assert picture(port, "/api/v1/scenes/k/thumbnail/")[0] == 404  # no frames yet
+    images = run_dir / "colmap" / "images"
+    images.mkdir(parents=True)
+    for name in ("bottom_00000.jpg", "middle_00000.jpg", "middle_00001.jpg"):
+        Image.new("RGB", (160, 90), "red").save(images / name)
+    (run_dir / "scene.ply").write_bytes(b"b")
+    # Renovation: its frame (red) and its renovated preview (blue, another size).
+    (run_dir / "after").mkdir()
+    (run_dir / "after" / "scene.ply").write_bytes(b"a")
+    (run_dir / "after" / "renovation.json").write_text(
+        '{"text": "blue", "preview": {"frame": "middle_00001.jpg"}}'
+    )
+    Image.new("RGB", (320, 180), "blue").save(run_dir / "after" / "preview.png")
+    # 3D edit: one before|after sheet, two equal panels (red | green).
+    edit = run_dir / "edits" / "green"
+    (edit / "before_after").mkdir(parents=True)
+    (edit / "scene.ply").write_bytes(b"e")
+    sheet = Image.new("RGB", (200, 50), "red")
+    sheet.paste(Image.new("RGB", (100, 50), "green"), (100, 0))
+    sheet.save(edit / "before_after" / "middle_00000.jpg")
+
+    status, scenes = call(port, "GET", "/api/v1/scenes/")
+    assert scenes[0]["thumbnail"] is True
+    assert all(
+        a["preview"] for a in call(port, "GET", "/api/v1/scenes/k/")[1]["afters"]
+    )
+    status, image = picture(port, "/api/v1/scenes/k/thumbnail/")
+    assert status == 200 and image.size == (160, 90)
+
+    for after, right in (("after", (0, 0, 255)), ("edits/green", (0, 128, 0))):
+        status, image = picture(port, f"/api/v1/scenes/k/afters/{after}/preview/")
+        assert status == 200
+        w, h = image.size
+        left_px, right_px = image.getpixel((w // 4, h // 2)), image.getpixel(
+            (3 * w // 4, h // 2)
+        )
+        assert max(abs(a - b) for a, b in zip(left_px, (255, 0, 0), strict=True)) < 40
+        assert max(abs(a - b) for a, b in zip(right_px, right, strict=True)) < 40
+    for bad in ("nope", "edits/missing", "..", "edits/green/../../.."):
+        assert picture(port, f"/api/v1/scenes/k/afters/{bad}/preview/")[0] == 404
 
 
 def test_variant_copies_to_viewer_and_gives_its_address(phone):

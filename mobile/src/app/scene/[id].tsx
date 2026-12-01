@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,7 +13,17 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, type Job, type Label, type SceneDetail, statusLabel, TOP_DOWN } from "@/api";
+import {
+  type After,
+  api,
+  type Job,
+  type Label,
+  pictures,
+  type SceneDetail,
+  statusLabel,
+  TOP_DOWN,
+} from "@/api";
+import { MiniHeights } from "@/components/mini-heights";
 import {
   type FilmedVideo,
   findUnassigned,
@@ -22,7 +33,7 @@ import {
 } from "@/pending";
 import { Spacing, type Palette } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
-import { loadServer } from "@/settings";
+import { loadServer, type Server } from "@/settings";
 import { type LocalVideo, uploadRoom, useUpload } from "@/upload";
 
 const STEP_NAMES: Record<string, string> = {
@@ -54,6 +65,8 @@ export default function SceneScreen() {
   const [local, setLocalState] = useState<LocalVideo[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showTips, setShowTips] = useState(false);
+  const [showVideos, setShowVideos] = useState(false);
+  const [server, setServer] = useState<Server | null>(null); // for the pictures
   const [unassigned, setUnassigned] = useState<FilmedVideo[]>([]);
   const anyUpload = useUpload(); // runs on even when this screen is closed
   const upload = anyUpload?.sceneId === id ? anyUpload : null;
@@ -73,6 +86,7 @@ export default function SceneScreen() {
     try {
       const server = await loadServer();
       if (!server) throw new Error("Not connected to the laptop.");
+      setServer(server);
       setScene(await api.scene(server, id));
     } catch (err) {
       setError(String(err instanceof Error ? err.message : err));
@@ -186,6 +200,7 @@ export default function SceneScreen() {
     (local.length > 0 || ["none", "failed", "stopped"].includes(scene.job.status));
   const ready = scene.job.status === "succeeded" && local.length === 0;
   const missing = TOP_DOWN.filter((l) => !onLaptop(l) && !local.some((v) => v.label === l));
+  const filmed = TOP_DOWN.filter((l) => !missing.includes(l));
 
   // The one line above the main button: what is going on, or what is missing.
   const hint = upload
@@ -203,109 +218,139 @@ export default function SceneScreen() {
       <Stack.Screen options={{ title: "" }} />
       {/* "automatic": starts below the see-through top bar (iOS 26), not under it */}
       <ScrollView contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="automatic">
-        <Text style={[styles.title, { color: theme.text }]}>{scene.name.replace(/_/g, " ")}</Text>
-        <Text style={[styles.sub, { color: theme.textSecondary }]}>
-          Film slowly, all the way round, once at each height.
-        </Text>
+        {ready ? (
+          <>
+            <View style={styles.titleRow}>
+              <Text style={[styles.title, { color: theme.text, flexShrink: 1 }]}>
+                {scene.name.replace(/_/g, " ")}
+              </Text>
+              <Text style={[styles.readyChip, { color: theme.success }]}>Ready</Text>
+            </View>
 
-        <JobPanel job={scene.job} theme={theme} />
+            <Pressable
+              onPress={() => router.push({ pathname: "/viewer/[id]", params: { id } })}
+              accessibilityRole="button"
+              accessibilityLabel="Walk through the room in 3D"
+              style={[styles.hero, { backgroundColor: theme.backgroundElement }]}
+            >
+              {server && scene.thumbnail && (
+                <Image source={pictures.thumbnail(server, id)} style={StyleSheet.absoluteFill} />
+              )}
+              <View style={styles.heroShade} />
+              <View style={styles.heroBar}>
+                <Text style={styles.heroText}>The room in 3D</Text>
+                <Text style={[styles.heroButton, { color: theme.accent }]}>Walk through</Text>
+              </View>
+            </Pressable>
 
-        {scene.afters.length > 0 && (
-          <View>
             <Text style={[styles.section, { color: theme.text }]}>Renovations</Text>
-            <Text style={[styles.note, { color: theme.textSecondary }]}>
-              This room with changes, in the same place. Compare to switch between before and after.
-            </Text>
-            {scene.afters.map((after) => (
-              <Pressable
-                key={after.id}
-                onPress={() =>
-                  router.push({
-                    pathname: "/viewer/[id]",
-                    params: { id, after: after.id, name: after.name },
-                  })
-                }
-                accessibilityRole="button"
-                style={({ pressed }) => [
-                  styles.afterRow,
-                  { borderColor: theme.border, opacity: pressed ? 0.6 : 1 },
-                ]}
+            {scene.afters.length ? (
+              scene.afters.map((after) => (
+                <AfterCard
+                  key={after.id}
+                  after={after}
+                  sceneId={id}
+                  server={server}
+                  theme={theme}
+                />
+              ))
+            ) : (
+              <Text
+                style={[styles.empty, { color: theme.textSecondary, borderColor: theme.border }]}
               >
-                {/* Half plaster, half blue: "before | after" */}
-                <View style={[styles.swatch, { backgroundColor: theme.field }]}>
-                  <View style={[styles.swatchAfter, { backgroundColor: theme.accent }]} />
-                </View>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={[styles.afterName, { color: theme.text }]} numberOfLines={2}>
-                    {after.name[0].toUpperCase() + after.name.slice(1)}
-                  </Text>
-                  <Text style={{ color: theme.textSecondary, fontSize: 14 }}>
-                    {after.kind === "renovation" ? "Renovation" : "3D edit"}
-                  </Text>
-                </View>
-                <Text style={[styles.compare, { color: theme.accent }]}>Compare</Text>
-              </Pressable>
-            ))}
-          </View>
+                No renovation yet. Renovations are made on the laptop for now; they appear here.
+              </Text>
+            )}
+
+            <Pressable
+              onPress={() => setShowVideos((s) => !s)}
+              accessibilityRole="button"
+              style={[styles.videosRow, { borderColor: theme.border }]}
+            >
+              <MiniHeights filmed={filmed} theme={theme} />
+              <Text style={{ color: theme.textSecondary, fontSize: 15, flex: 1 }}>
+                {filmed.length === 3
+                  ? "All three heights filmed"
+                  : `${filmed.length} of 3 heights filmed`}
+              </Text>
+              <Text style={{ color: theme.textSecondary, fontSize: 20 }}>
+                {showVideos ? "⌄" : "›"}
+              </Text>
+            </Pressable>
+          </>
+        ) : (
+          <>
+            <Text style={[styles.title, { color: theme.text }]}>
+              {scene.name.replace(/_/g, " ")}
+            </Text>
+            <Text style={[styles.sub, { color: theme.textSecondary }]}>
+              Film slowly, all the way round, once at each height.
+            </Text>
+            <JobPanel job={scene.job} theme={theme} />
+          </>
         )}
 
-        <View style={styles.rule}>
-          <Ruler theme={theme} />
-          {TOP_DOWN.map((label) => (
-            <Station
-              key={label}
-              label={label}
-              theme={theme}
-              remote={!!onLaptop(label)}
-              mine={local.find((v) => v.label === label)}
-              uploading={upload?.label === label ? upload : null}
-              busy={busy}
-              onFilm={() => router.push({ pathname: "/capture", params: { id, label } })}
-              onChoose={() => choose(label)}
-            />
-          ))}
-        </View>
+        {(!ready || showVideos) && (
+          <>
+            <View style={styles.rule}>
+              <Ruler theme={theme} />
+              {TOP_DOWN.map((label) => (
+                <Station
+                  key={label}
+                  label={label}
+                  theme={theme}
+                  remote={!!onLaptop(label)}
+                  mine={local.find((v) => v.label === label)}
+                  uploading={upload?.label === label ? upload : null}
+                  busy={busy}
+                  onFilm={() => router.push({ pathname: "/capture", params: { id, label } })}
+                  onChoose={() => choose(label)}
+                />
+              ))}
+            </View>
 
-        {!busy && unassigned.length > 0 && (
-          <View style={[styles.panel, { backgroundColor: theme.backgroundElement }]}>
-            <Text style={[styles.panelTitle, { color: theme.text }]}>
-              Filmed in the app, not sent yet
-            </Text>
-            <Text style={{ color: theme.textSecondary }}>
-              Newest first. Tap the height a video was filmed at to add it to this room.
-            </Text>
-            {unassigned.map((video) => (
-              <View key={video.uri} style={styles.recover}>
-                <Text style={{ color: theme.text, flex: 1 }}>
-                  {video.time ? new Date(video.time).toLocaleString() : "Unknown time"},{" "}
-                  {mb(video.size)}
+            {!busy && unassigned.length > 0 && (
+              <View style={[styles.panel, { backgroundColor: theme.backgroundElement }]}>
+                <Text style={[styles.panelTitle, { color: theme.text }]}>
+                  Filmed in the app, not sent yet
                 </Text>
-                {TOP_DOWN.filter((l) => !onLaptop(l)).map((label) => (
-                  <SmallButton
-                    key={label}
-                    title={label}
-                    theme={theme}
-                    onPress={() =>
-                      setLocal((videos) => [
-                        ...videos.filter((v) => v.label !== label),
-                        { uri: video.uri, label, size: video.size },
-                      ])
-                    }
-                  />
+                <Text style={{ color: theme.textSecondary }}>
+                  Newest first. Tap the height a video was filmed at to add it to this room.
+                </Text>
+                {unassigned.map((video) => (
+                  <View key={video.uri} style={styles.recover}>
+                    <Text style={{ color: theme.text, flex: 1 }}>
+                      {video.time ? new Date(video.time).toLocaleString() : "Unknown time"},{" "}
+                      {mb(video.size)}
+                    </Text>
+                    {TOP_DOWN.filter((l) => !onLaptop(l)).map((label) => (
+                      <SmallButton
+                        key={label}
+                        title={label}
+                        theme={theme}
+                        onPress={() =>
+                          setLocal((videos) => [
+                            ...videos.filter((v) => v.label !== label),
+                            { uri: video.uri, label, size: video.size },
+                          ])
+                        }
+                      />
+                    ))}
+                  </View>
                 ))}
               </View>
-            ))}
-          </View>
+            )}
+
+            <Pressable onPress={() => setShowTips((s) => !s)} accessibilityRole="button">
+              <Text style={[styles.tipsToggle, { color: theme.accent }]}>
+                {showTips ? "Hide filming tips" : "Filming tips"}
+              </Text>
+            </Pressable>
+            {showTips && <Tips theme={theme} />}
+          </>
         )}
 
         {error && <Text style={{ color: theme.danger, lineHeight: 21 }}>{error}</Text>}
-
-        <Pressable onPress={() => setShowTips((s) => !s)} accessibilityRole="button">
-          <Text style={[styles.tipsToggle, { color: theme.accent }]}>
-            {showTips ? "Hide filming tips" : "Filming tips"}
-          </Text>
-        </Pressable>
-        {showTips && <Tips theme={theme} />}
 
         {!busy && (
           <Pressable
@@ -318,29 +363,71 @@ export default function SceneScreen() {
         )}
       </ScrollView>
 
-      <View
-        style={[
-          styles.footer,
-          { paddingBottom: insets.bottom + Spacing.three, backgroundColor: theme.background },
-        ]}
-      >
-        {hint && <Text style={[styles.hint, { color: theme.textSecondary }]}>{hint}</Text>}
-        {ready ? (
-          <Primary
-            title="Open in 3D"
-            theme={theme}
-            onPress={() => router.push({ pathname: "/viewer/[id]", params: { id } })}
-          />
-        ) : (
-          (local.length > 0 || canStart || !!upload) && (
+      {/* A ready room needs no bottom button: "Walk through" is on its picture. */}
+      {!ready && (
+        <View
+          style={[
+            styles.footer,
+            { paddingBottom: insets.bottom + Spacing.three, backgroundColor: theme.background },
+          ]}
+        >
+          {hint && <Text style={[styles.hint, { color: theme.textSecondary }]}>{hint}</Text>}
+          {(local.length > 0 || canStart || !!upload) && (
             <Primary
               title={local.length || upload ? "Send to the laptop" : "Start processing"}
               theme={theme}
               disabled={!canStart}
               onPress={uploadAndStart}
             />
-          )
-        )}
+          )}
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** A renovation as a card: one view half before, half after, and Compare in 3D. */
+function AfterCard({
+  after,
+  sceneId,
+  server,
+  theme,
+}: {
+  after: After;
+  sceneId: string;
+  server: Server | null;
+  theme: Palette;
+}) {
+  const compare = () =>
+    router.push({
+      pathname: "/viewer/[id]",
+      params: { id: sceneId, after: after.id, name: after.name },
+    });
+  return (
+    <View style={[styles.card, { backgroundColor: theme.field, borderColor: theme.border }]}>
+      <Pressable onPress={compare} accessibilityLabel={`Compare ${after.name} in 3D`}>
+        <View style={[styles.split, { backgroundColor: theme.backgroundElement }]}>
+          {server && after.preview && (
+            <Image
+              source={pictures.after(server, sceneId, after.id)}
+              style={StyleSheet.absoluteFill}
+            />
+          )}
+          <View style={styles.splitLine} />
+          <Text style={[styles.tag, styles.tagBefore]}>Before</Text>
+          <Text style={[styles.tag, styles.tagAfter, { backgroundColor: theme.accent }]}>
+            After
+          </Text>
+        </View>
+      </Pressable>
+      <View style={styles.cardBody}>
+        <Text style={[styles.afterName, { color: theme.text }]}>
+          {after.name[0].toUpperCase() + after.name.slice(1)}
+        </Text>
+        <Text style={{ color: theme.textSecondary, fontSize: 14, marginBottom: Spacing.three }}>
+          {after.kind === "renovation" ? "Renovation" : "3D edit"}
+        </Text>
+        <Primary title="Compare in 3D" theme={theme} onPress={compare} />
       </View>
     </View>
   );
@@ -619,19 +706,79 @@ const styles = StyleSheet.create({
   panelTitle: { fontSize: 17, fontWeight: "700" },
   recover: { flexDirection: "row", alignItems: "center", gap: Spacing.one, flexWrap: "wrap" },
   tipsToggle: { fontSize: 16, fontWeight: "600" },
-  section: { fontSize: 19, fontWeight: "700" },
-  note: { fontSize: 14, lineHeight: 19, marginTop: 2, marginBottom: Spacing.two },
-  afterRow: {
+  titleRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  readyChip: {
+    fontSize: 13,
+    fontWeight: "700",
+    backgroundColor: "#E2F1E8",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    overflow: "hidden",
+  },
+  hero: { height: 200, borderRadius: 18, overflow: "hidden", justifyContent: "flex-end" },
+  heroShade: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0,0,0,0.25)" },
+  heroBar: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 14,
+    justifyContent: "space-between",
+    padding: 14,
+  },
+  heroText: { color: "#fff", fontSize: 18, fontWeight: "700" },
+  heroButton: {
+    backgroundColor: "#fff",
+    fontSize: 15,
+    fontWeight: "700",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+    overflow: "hidden",
+  },
+  section: { fontSize: 21, fontWeight: "700", marginTop: Spacing.three },
+  empty: {
+    fontSize: 15,
+    lineHeight: 21,
+    textAlign: "center",
+    padding: 18,
+    borderWidth: 1.5,
+    borderStyle: "dashed",
+    borderRadius: 18,
+  },
+  card: { borderRadius: 18, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth },
+  split: { height: 190 },
+  splitLine: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    left: "50%",
+    width: 3,
+    marginLeft: -1.5,
+    backgroundColor: "#fff",
+  },
+  tag: {
+    position: "absolute",
+    top: 10,
+    color: "#fff",
+    fontSize: 12,
+    fontWeight: "700",
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 9,
+    overflow: "hidden",
+  },
+  tagBefore: { left: 10, backgroundColor: "rgba(35,38,43,0.75)" },
+  tagAfter: { right: 10 },
+  cardBody: { padding: Spacing.three },
+  afterName: { fontSize: 17, fontWeight: "700" },
+  videosRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
     paddingVertical: 14,
+    marginTop: Spacing.three,
+    borderTopWidth: StyleSheet.hairlineWidth,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  swatch: { width: 44, height: 44, borderRadius: 10, overflow: "hidden" },
-  swatchAfter: { position: "absolute", top: 0, bottom: 0, left: 22, right: 0 },
-  afterName: { fontSize: 17, fontWeight: "600" },
-  compare: { fontSize: 15, fontWeight: "700" },
   delete: { marginTop: Spacing.five, alignSelf: "center", padding: Spacing.two },
   deleteText: { fontSize: 16, fontWeight: "600" },
   footer: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: 22, gap: 10 },

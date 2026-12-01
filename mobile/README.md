@@ -4,9 +4,9 @@ Expo SDK 58 + TypeScript + Expo Router, run in **Expo Go** (no native build need
 
 | Screen | File | PRD R6.2 |
 |---|---|---|
-| Rooms: the laptop's rooms and their status | `src/app/index.tsx` | 1 |
+| Rooms: the laptop's rooms with a picture of each (or its three heights before it has frames) and their status | `src/app/index.tsx` | 1 |
 | New room: its name | `src/app/new.tsx` | 2 |
-| Room: filming tips, the three videos (film or choose), upload with progress, processing, *Open in 3D*, its renovations with *Compare*, *Delete room* | `src/app/scene/[id].tsx` | 3, 5, 6 |
+| Room. While filming or processing: filming tips, the three videos (film or choose), upload with progress, processing. Once ready: the room's picture with *Walk through*, its renovations as cards (one view half before, half after) with *Compare in 3D*, the videos folded into one line. *Delete room* | `src/app/scene/[id].tsx` | 3, 5, 6 |
 | Filming one height (`expo-camera`), with a "Too fast: turn slower" warning from the gyroscope (`expo-sensors`, above 1 rad/s) | `src/app/capture.tsx` | 4 |
 | Laptop connection: address + pairing code | `src/app/settings.tsx` | R6.3 |
 | 3D room: the web viewer full screen (WebView); from *Compare*, a Before / After switch that flips between the room and a renovated version where you stand | `src/app/viewer/[id].tsx` | 7 |
