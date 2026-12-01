@@ -1,0 +1,9 @@
+# Python packages for the immersive navigation prototype (Python 3.11)
+numpy
+opencv-python      # SIFT, FLANN matching, PnP + RANSAC
+pillow             # EXIF focal length (localiser_photo.py)
+plyfile            # read/write splat .ply files
+open3d             # plane detection (construire_entites.py)
+matplotlib         # floor plan image (construire_entites.py)
+flask              # local server: web page + /api/localiser
+cryptography       # self-signed HTTPS certificate (creer_certificat.py)
