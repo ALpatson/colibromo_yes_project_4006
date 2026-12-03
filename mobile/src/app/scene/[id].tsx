@@ -19,6 +19,7 @@ import {
   type Job,
   type Label,
   pictures,
+  type Renovation,
   type SceneDetail,
   statusLabel,
   TOP_DOWN,
@@ -103,13 +104,15 @@ export default function SceneScreen() {
     }, [id, refresh]),
   );
 
-  // Follow the processing every 3 s (R6.2-6); this also resumes when the app comes back.
+  // Follow the processing (R6.2-6) or a renovation every 3 s; this also resumes
+  // when the app comes back.
   const running = scene?.job.status === "running";
+  const renovating = !!scene?.renovation?.task;
   useEffect(() => {
-    if (!running) return;
+    if (!running && !renovating) return;
     const timer = setInterval(refresh, 3000);
     return () => clearInterval(timer);
-  }, [running, refresh]);
+  }, [running, renovating, refresh]);
 
   // Each time a video is done (or the upload ends): show what the laptop now has.
   const uploadingLabel = upload?.label;
@@ -153,6 +156,8 @@ export default function SceneScreen() {
     }
     await refresh(); // show what did reach the laptop
   }
+
+  const openRenovate = () => router.push({ pathname: "/renovate/[id]", params: { id } });
 
   function confirmDelete(name: string) {
     Alert.alert(
@@ -243,23 +248,44 @@ export default function SceneScreen() {
               </View>
             </Pressable>
 
-            <Text style={[styles.section, { color: theme.text }]}>Renovations</Text>
-            {scene.afters.length ? (
-              scene.afters.map((after) => (
-                <AfterCard
-                  key={after.id}
-                  after={after}
-                  sceneId={id}
-                  server={server}
-                  theme={theme}
-                />
-              ))
-            ) : (
-              <Text
-                style={[styles.empty, { color: theme.textSecondary, borderColor: theme.border }]}
-              >
-                No renovation yet. Renovations are made on the laptop for now; they appear here.
-              </Text>
+            <View style={styles.sectionRow}>
+              <Text style={[styles.section, { color: theme.text }]}>Renovations</Text>
+              {!renovating && (
+                <Pressable
+                  onPress={openRenovate}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    styles.renovateButton,
+                    { backgroundColor: theme.accent, opacity: pressed ? 0.85 : 1 },
+                  ]}
+                >
+                  <Text style={{ color: theme.accentText, fontWeight: "700", fontSize: 15 }}>
+                    ✦ Renovate
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+            {scene.renovation && (
+              <RenovationProgress
+                renovation={scene.renovation}
+                sceneId={id}
+                server={server}
+                theme={theme}
+                onOpen={openRenovate}
+              />
+            )}
+            {scene.afters.map((after) => (
+              <AfterCard key={after.id} after={after} sceneId={id} server={server} theme={theme} />
+            ))}
+            {!scene.afters.length && !inProgress(scene.renovation) && (
+              <Pressable onPress={openRenovate} accessibilityRole="button">
+                <Text
+                  style={[styles.empty, { color: theme.textSecondary, borderColor: theme.border }]}
+                >
+                  No renovation yet. Tap Renovate, pick a style or describe your ideas, and see the
+                  room renovated in 3D.
+                </Text>
+              </Pressable>
             )}
 
             <Pressable
@@ -430,6 +456,99 @@ function AfterCard({
         <Primary title="Compare in 3D" theme={theme} onPress={compare} />
       </View>
     </View>
+  );
+}
+
+/** A renovation that is not a 3D room yet (or failed): shown above the finished ones. */
+const inProgress = (r: Renovation | null) =>
+  !!r &&
+  (!!r.task ||
+    r.state === "previewing" ||
+    r.state === "preview" ||
+    r.state === "renovating" ||
+    r.state === "failed" ||
+    (r.state === "renovated" && r.training?.status !== "succeeded"));
+
+/** Where the room's renovation is: preview to review, views, then the 3D room. */
+function RenovationProgress({
+  renovation: r,
+  sceneId,
+  server,
+  theme,
+  onOpen,
+}: {
+  renovation: Renovation;
+  sceneId: string;
+  server: Server | null;
+  theme: Palette;
+  onOpen: () => void;
+}) {
+  if (!inProgress(r)) return null;
+  const brush = r.training?.brush;
+  let title: string;
+  let detail: string;
+  let value: number | null = null;
+  if (r.state === "failed") {
+    title = "The renovation did not work";
+    detail = r.error ?? "";
+  } else if (r.state === "previewing" || r.task === "preview") {
+    title = "Renovating one view…";
+    detail = "About 30 seconds.";
+  } else if (r.state === "preview") {
+    title = "Your preview is ready";
+    detail = "Check it, then renovate the whole room.";
+  } else if (r.state === "renovating") {
+    title = `Renovating the views: ${r.done} of ${r.total ?? r.frame_count}`;
+    detail = "Each view of the room, like the preview. You can close the app.";
+    value = r.total ? r.done / r.total : 0;
+  } else {
+    title = "Building the renovated 3D room";
+    detail = brush?.total
+      ? `Step ${brush.step.toLocaleString()} of ${brush.total.toLocaleString()}. You can close the app.`
+      : "Starting… You can close the app.";
+    value = brush?.total ? brush.step / brush.total : 0;
+  }
+  const tappable = r.state === "preview" || r.state === "failed";
+  return (
+    <Pressable
+      onPress={tappable ? onOpen : undefined}
+      disabled={!tappable}
+      accessibilityRole={tappable ? "button" : undefined}
+      style={[styles.card, { backgroundColor: theme.field, borderColor: theme.border }]}
+    >
+      {r.state === "preview" && server && r.preview_ready && (
+        <View style={[styles.split, { backgroundColor: theme.backgroundElement }]}>
+          <Image
+            source={pictures.renovationPreview(server, sceneId, r.preview_at ?? "")}
+            style={StyleSheet.absoluteFill}
+          />
+          <View style={styles.splitLine} />
+        </View>
+      )}
+      <View style={styles.cardBody}>
+        {r.name && (
+          <Text style={{ color: theme.textSecondary, fontSize: 14, marginBottom: 2 }}>
+            {r.name}
+          </Text>
+        )}
+        <Text
+          style={[styles.afterName, { color: r.state === "failed" ? theme.danger : theme.text }]}
+        >
+          {title}
+        </Text>
+        <Text style={{ color: theme.textSecondary, fontSize: 14, marginTop: 2 }}>{detail}</Text>
+        {value !== null && <Bar value={value} theme={theme} />}
+        {tappable && (
+          <View style={{ marginTop: Spacing.three }}>
+            <Primary
+              title={r.state === "preview" ? "Review the preview" : "Try again"}
+              theme={theme}
+              onPress={onOpen}
+            />
+          </View>
+        )}
+      </View>
+    </Pressable>
   );
 }
 
@@ -662,7 +781,7 @@ function Tips({ theme }: { theme: Palette }) {
     "Lights on, and nobody moving in the room.",
     "Walk slowly along the walls, facing into the room, all the way round. Don't spin in the middle.",
     "Turn slowly at corners; quick turns make blurry frames.",
-    "About 1 to 1.5 minutes per height. Finish where you started.",
+    "Up to 2 minutes per height (the app stops at 2:00). Finish where you started.",
     "Hold the phone the same way for all three (landscape recommended).",
     "Avoid mirrors and filming straight into bright windows.",
   ];
@@ -734,7 +853,14 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     overflow: "hidden",
   },
-  section: { fontSize: 21, fontWeight: "700", marginTop: Spacing.three },
+  section: { fontSize: 21, fontWeight: "700" },
+  sectionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: Spacing.three,
+  },
+  renovateButton: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12 },
   empty: {
     fontSize: 15,
     lineHeight: 21,

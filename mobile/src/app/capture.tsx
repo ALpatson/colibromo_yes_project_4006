@@ -16,6 +16,7 @@ const HINTS: Record<Label, string> = {
   up: "Arms raised above your head, aim slightly down",
 };
 
+const MAX_SECONDS = 120; // longest video per height
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 // Turning faster than this blurs frames and leaves too little overlap between them.
@@ -89,9 +90,11 @@ export default function CaptureScreen() {
     setRecording(true);
     try {
       // H.264 on iOS: HEVC makes frame extraction several times slower (capture guide).
-      const video = await camera.current.recordAsync(
-        Platform.OS === "ios" ? { codec: "avc1" } : undefined,
-      );
+      // At most 2 minutes per height: the recording stops by itself (team choice).
+      const video = await camera.current.recordAsync({
+        maxDuration: MAX_SECONDS,
+        ...(Platform.OS === "ios" ? { codec: "avc1" as const } : {}),
+      });
       if (video?.uri) {
         await keepFilmed(id, video.uri, label);
         router.back();
@@ -142,12 +145,16 @@ export default function CaptureScreen() {
         {recording ? (
           <Text style={styles.timer}>
             {clock(seconds)}
-            {seconds > 0 && seconds < 45 ? "  · keep going, about 1 min" : ""}
-            {seconds >= 45 && seconds < 120 ? "  · stop when you're back at the start" : ""}
-            {seconds >= 120 ? "  · long enough, you can stop" : ""}
+            {seconds > 0 && seconds < 60 ? "  · keep going, up to 2 min" : ""}
+            {seconds >= 60 && seconds < MAX_SECONDS - 15
+              ? "  · stop when you're back at the start"
+              : ""}
+            {seconds >= MAX_SECONDS - 15 ? `  · stops by itself at ${clock(MAX_SECONDS)}` : ""}
           </Text>
         ) : (
-          <Text style={styles.small}>About 1–1.5 minutes. Move slowly, turn slowly.</Text>
+          <Text style={styles.small}>
+            Up to 2 minutes (it stops by itself). Move slowly, turn slowly.
+          </Text>
         )}
         {error && <Text style={styles.error}>{error}</Text>}
         <View style={styles.controls}>

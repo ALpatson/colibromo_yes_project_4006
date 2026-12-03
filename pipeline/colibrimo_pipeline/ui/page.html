@@ -70,6 +70,7 @@
         margin: 0 0 6px;
       }
       input[type="text"],
+      textarea,
       select {
         width: 100%;
         padding: 9px 10px;
@@ -234,8 +235,33 @@
       code.path {
         word-break: break-all;
       }
+      textarea {
+        resize: vertical;
+        margin-bottom: 12px;
+      }
+      .compare {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        margin: 14px 0;
+      }
+      .compare figure {
+        margin: 0;
+      }
+      .compare img {
+        width: 100%;
+        border-radius: 7px;
+        display: block;
+        background: var(--bg);
+      }
+      .compare figcaption {
+        font-size: 13px;
+        color: var(--muted);
+        margin-top: 4px;
+      }
       @media (max-width: 560px) {
         .row,
+        .compare,
         .stats {
           grid-template-columns: 1fr;
         }
@@ -344,6 +370,58 @@
         <p class="muted" id="rWhere"></p>
         <button id="openViewer">Open in viewer</button>
         <span class="muted" id="viewerHint"></span>
+      </section>
+
+      <section class="card hidden" id="renoCard">
+        <h2>4. Renovate <span class="muted">(experiment)</span></h2>
+        <p class="muted">
+          Describe the renovation. One view is renovated first so you can check it; then every frame
+          is renovated like it and the renovated room is trained (about an hour). The frames are
+          sent to Google (Gemini): only for rooms whose owner agreed.
+        </p>
+        <label for="renoText">Renovation</label>
+        <textarea
+          id="renoText"
+          rows="3"
+          placeholder="e.g. white walls, light oak floor, clear the table and paint it blue, glass door"
+        ></textarea>
+        <div class="row">
+          <div>
+            <label for="renoStyle">Style</label>
+            <select id="renoStyle">
+              <option value="">None: only my text</option>
+              <option value="japandi">Japandi</option>
+              <option value="scandinavian">Scandinavian</option>
+              <option value="modern_minimalist">Modern minimalist</option>
+            </select>
+          </div>
+          <div>
+            <label for="renoFrame">View for the preview</label>
+            <select id="renoFrame"></select>
+          </div>
+        </div>
+        <button id="renoPreview">Preview</button>
+        <span class="muted" id="renoHint"></span>
+        <div class="compare hidden" id="renoCompare">
+          <figure>
+            <img id="renoBefore" alt="Before" />
+            <figcaption>Before</figcaption>
+          </figure>
+          <figure>
+            <img id="renoAfter" alt="After" />
+            <figcaption>After (preview)</figcaption>
+          </figure>
+        </div>
+        <button id="renoGo" class="hidden">Looks good: renovate the whole room</button>
+        <div id="renoProgress" class="hidden" style="margin-top: 12px">
+          <div class="muted" id="renoProgressText"></div>
+          <div class="bar"><div id="renoBar"></div></div>
+        </div>
+        <div class="muted" id="renoKept" style="margin-top: 10px"></div>
+        <div class="error hidden" id="renoError"></div>
+        <div id="renoDone" class="hidden" style="margin-top: 12px">
+          <button id="openAfter">Open before / after in viewer</button>
+        </div>
       </section>
     </main>
 
@@ -576,6 +654,98 @@
               ? ""
               : " Start the viewer first: npm run dev in " + state.viewer_dir;
         }
+        renderRenovation(info);
+      }
+
+      let shownFrames = "";
+      /** Card 4 (experiment): preview one view, renovate every frame, train "after". */
+      function renderRenovation(info) {
+        const reno = info && info.renovation;
+        $("renoCard").classList.toggle("hidden", !reno);
+        if (!reno) return;
+        const here = state.running && state.running_room === info.name;
+        const task = here ? state.running_task : null;
+
+        const signature = info.name + JSON.stringify(reno.candidates);
+        if (signature !== shownFrames) {
+          shownFrames = signature;
+          $("renoFrame").innerHTML = "";
+          for (const f of reno.candidates)
+            $("renoFrame").add(
+              new Option(f.replace(/\.jpg$/, ""), f, false, f === reno.preview_frame),
+            );
+          if (reno.text && !$("renoText").value) $("renoText").value = reno.text;
+        }
+
+        $("renoPreview").disabled =
+          state.running || !($("renoText").value.trim() || $("renoStyle").value);
+        $("renoHint").textContent =
+          task === "preview"
+            ? " Renovating one view… (about 20 s)"
+            : state.running && !here
+              ? ` Wait: '${state.running_room}' is running.`
+              : "";
+
+        const showPreview = reno.preview_ready && task !== "preview";
+        $("renoCompare").classList.toggle("hidden", !showPreview);
+        if (showPreview) {
+          const q = `/api/renovation-image?room=${encodeURIComponent(info.name)}`;
+          const before = `${q}&which=before&frame=${encodeURIComponent(reno.preview_frame)}`;
+          // The key changes with each new preview, so the browser fetches it again.
+          const after = `${q}&which=after&key=${encodeURIComponent(reno.preview_frame + reno.text)}`;
+          if ($("renoBefore").getAttribute("src") !== before) $("renoBefore").src = before;
+          if ($("renoAfter").getAttribute("src") !== after) $("renoAfter").src = after;
+        }
+
+        const training = reno.training;
+        const trained = training && training.status === "succeeded";
+        const trainingFailed =
+          training &&
+          !trained &&
+          !here &&
+          training.status &&
+          !training.status.startsWith("running");
+        const canGo =
+          !state.running &&
+          reno.preview_ready &&
+          (reno.state === "preview" || reno.state === "failed" || trainingFailed);
+        $("renoGo").classList.toggle("hidden", !canGo);
+        $("renoGo").textContent =
+          reno.state === "preview" ? "Looks good: renovate the whole room" : "Resume renovation";
+
+        // Progress: renovating the frames, then training the renovated room.
+        let text = "",
+          ratio = null;
+        if (reno.state === "renovating" && reno.total) {
+          text = `Renovating frames: ${reno.done} / ${reno.total}` + (here ? "" : " (stopped)");
+          ratio = reno.done / reno.total;
+        } else if (training && training.brush) {
+          const b = training.brush;
+          text =
+            `Training the renovated room: step ${b.step.toLocaleString()} / ${(b.total || 0).toLocaleString()}` +
+            (b.splats ? `, ${b.splats.toLocaleString()} splats` : " (starting…)");
+          ratio = b.total ? b.step / b.total : 0;
+        } else if (here && task === "renovate") {
+          text = "Training the renovated room: starting…";
+          ratio = 0;
+        }
+        $("renoProgress").classList.toggle("hidden", ratio === null);
+        $("renoProgressText").textContent = text;
+        $("renoBar").style.width = `${100 * (ratio || 0)}%`;
+
+        $("renoKept").textContent =
+          reno.kept != null && task !== "preview"
+            ? `${reno.kept} frames kept, ${reno.rejected} dropped (the model moved the camera in them).`
+            : "";
+
+        const failedStep = trainingFailed && training.steps.find((s) => s.status === "failed");
+        const error =
+          (reno.state === "failed" && !here && reno.error) ||
+          (failedStep && `Training the renovated room failed:\n${failedStep.error}`);
+        $("renoError").classList.toggle("hidden", !error);
+        $("renoError").textContent = error || "";
+        $("renoDone").classList.toggle("hidden", !trained);
+        $("openAfter").disabled = !state.viewer_dir;
       }
 
       function upload(file) {
@@ -748,9 +918,12 @@
         }
         refresh();
       };
-      $("openViewer").onclick = async () => {
+      async function openViewer(after) {
         try {
-          const { url, viewer_running } = await api("POST", "/api/open-viewer", { room: room() });
+          const { url, viewer_running } = await api("POST", "/api/open-viewer", {
+            room: room(),
+            after,
+          });
           if (!viewer_running)
             alert(
               "Files copied. The viewer is not running: start it with npm run dev, then open\n" +
@@ -760,6 +933,50 @@
         } catch (err) {
           alert(err.message);
         }
+      }
+      $("openViewer").onclick = () => openViewer(false);
+      $("openAfter").onclick = () => openViewer(true);
+
+      $("renoText").oninput = () => render();
+      $("renoStyle").onchange = () => render();
+      $("renoPreview").onclick = async () => {
+        const reno = state.room && state.room.renovation;
+        if (
+          reno &&
+          reno.done > 0 &&
+          !confirm("This starts a new renovation: the current one (frames and scene) is deleted.")
+        )
+          return;
+        try {
+          await api("POST", "/api/renovate-preview", {
+            room: room(),
+            text: $("renoText").value,
+            frame: $("renoFrame").value,
+            style: $("renoStyle").value,
+          });
+        } catch (err) {
+          alert(err.message);
+        }
+        refresh();
+      };
+      $("renoGo").onclick = async () => {
+        const reno = state.room.renovation;
+        const left = reno.frame_count - reno.done;
+        if (
+          reno.state === "preview" &&
+          !confirm(
+            `Renovate all ${reno.frame_count} frames like the preview, then train the renovated room?\n\n` +
+              `About ${Math.ceil(left / 15)} min of Gemini calls (roughly $${(left * 0.14).toFixed(0)}), ` +
+              "then about an hour of training on this laptop.",
+          )
+        )
+          return;
+        try {
+          await api("POST", "/api/renovate", { room: room() });
+        } catch (err) {
+          alert(err.message);
+        }
+        refresh();
       };
 
       refresh();

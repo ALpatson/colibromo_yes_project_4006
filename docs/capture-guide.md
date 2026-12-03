@@ -54,7 +54,7 @@ For each video:
   blurry frames, and blurry frames are dropped or confuse COLMAP.
 - **Overlap**: finish where you started, and keep doors, windows and large furniture in
   view for a while; each part of the room should be seen from several places.
-- **About 1–1.5 minutes per height** for a normal room (myRoom2: 93 s, 82 s, 57 s).
+- **Up to 2 minutes per height** (the app stops by itself at 2:00); a normal room needs about 1.5 to 2 (myRoom2: 93 s, 82 s, 57 s).
   The pipeline needs at least 20 s in total and at most 5 min per video.
 - Hold the phone **upright and the same way up** (landscape or portrait, but the same
   for all passes): the viewer uses the cameras' "up" direction to level the room.

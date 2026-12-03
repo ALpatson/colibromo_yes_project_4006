@@ -4,9 +4,9 @@ PRD: Colibrimo Immersive Renovation Tour, Stage 1 (Capture → 3D Reconstruction
 |---|---|
 | **Project** | JUNIA YES 26-27-R-4006, client Colibrimo |
 | **Document version** | v0.1 (living document, expected to change) |
-| **Last updated** | 2026-10-08 |
+| **Last updated** | 2026-10-29 |
 | **Project dates** | 2026-10-05 → 2026-12-18 |
-| **Scope of this version** | Stage 1 only: turn a phone video of a room into a 3D Gaussian Splatting scene and view it on a phone. No renovation generation yet. |
+| **Scope of this version** | Stage 1 only: turn a phone video of a room into a 3D Gaussian Splatting scene and view it on a phone. No renovation generation yet, apart from the early experiment noted in §2.2. |
 
 ---
 
@@ -60,6 +60,8 @@ The 3D reconstruction is the foundation. If the "before" scene is poor, nothing 
 - Renovation generation of any kind (AI editing, segmentation, OpenRouter calls).
 - Before/after toggle UI (data model must allow it; UI comes later).
 - User accounts, authentication, payments, multi-tenant features.
+
+> **Update 2026-10-29: renovation started early, as an experiment.** The team chose to try renovation before Stage 1 is finished, on its own test rooms: a text description is applied to every frame with Google's Gemini image model (one previewed frame is the reference for the others), the frames whose view changed are dropped, and the "after" scene is trained on the same camera poses as the "before" one. It lives in `cpipe renovate`, card 4 of `cpipe ui` and a Before/After switch in the web viewer. This does not replace the research plan of Stage 3 (§10); it is a first measure of what 2D editing per frame can do. Frames are sent to Google: a client's home needs the client's agreement first. See `docs/renovation.md` and decision D-031.
 - Production deployment, scaling, monitoring.
 - Whole-house / multi-room stitching (one room per scene for now).
 

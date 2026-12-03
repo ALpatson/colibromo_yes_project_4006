@@ -12,6 +12,8 @@ Examples::
     cpipe evaluate --output runs/room1   # PSNR/SSIM/LPIPS on held-out frames (GPU)
     cpipe config --preset fast                                         # show settings
     cpipe ui                                                           # local web page
+    cpipe renovate --output runs/room1 --text "white walls, oak floor" # preview one view
+    cpipe renovate --output runs/room1 --all   # every frame, then train runs/room1/after
 """
 
 from __future__ import annotations
@@ -113,6 +115,29 @@ def build_parser() -> argparse.ArgumentParser:
     config = sub.add_parser("config", help="Print the resolved configuration as YAML.")
     _add_config_arguments(config)
 
+    reno = sub.add_parser(
+        "renovate",
+        help="Experiment (D-031): renovate a trained room from a text with Gemini "
+        "(sends its frames to Google). First a preview of one view, then --all.",
+    )
+    reno.add_argument("--output", required=True, type=Path, help="Trained run folder.")
+    reno.add_argument("--text", help="The renovation, e.g. 'white walls, oak floor'.")
+    reno.add_argument(
+        "--style",
+        choices=["japandi", "scandinavian", "modern_minimalist"],
+        help="A style preset (D-032); --text adds to it.",
+    )
+    reno.add_argument(
+        "--all",
+        action="store_true",
+        help="After a preview: renovate every frame like it, train <run>/after, "
+        "then remove its fog.",
+    )
+    reno.add_argument(
+        "--frame", help="Frame for the preview (default: mid eye-height pass)."
+    )
+    _add_config_arguments(reno)
+
     ui = sub.add_parser(
         "ui",
         help="Local web page to upload videos and run the pipeline (this computer only).",
@@ -186,6 +211,39 @@ def _check(run_dir: Path) -> int:
     return 0 if result["ok"] else 1
 
 
+def _renovate(args: argparse.Namespace) -> int:
+    from colibrimo_pipeline import renovate
+
+    if args.all == bool(args.text or args.style):
+        raise PipelineError("Give --text and/or --style for a preview, or --all.")
+    key = renovate.read_api_key()
+    if not args.all:
+        edit = renovate.gemini_editor(key, renovate.PREVIEW_MODEL)
+        status = renovate.make_preview(
+            args.output, args.text or "", edit, args.frame, args.style
+        )
+        frame = status["preview"]["frame"]
+        print(
+            f"Preview of {frame}: {renovate.after_dir(args.output) / renovate.PREVIEW_FILE}"
+        )
+        print(f"Original: {args.output / renovate.IMAGES / frame}")
+        print(f"If it looks right: cpipe renovate --output {args.output} --all")
+        return 0
+    config = load_config(args.preset, _overrides(args))
+    edit = renovate.gemini_editor(key, renovate.FRAME_MODEL)
+    status = renovate.renovate_frames(
+        args.output, edit, min_frames=config.poses.min_registered_frames
+    )
+    print(f"{status['kept']} frames kept, {len(status['rejected'])} dropped. Training…")
+    manifest = run_pipeline(
+        None, renovate.after_dir(args.output), config, from_step="train"
+    )
+    fog = renovate.clean_fog(args.output)
+    print(f"Fog removed: {fog['before'] - fog['after']:,} of {fog['before']:,} splats.")
+    print(f"Renovated scene: {manifest.run_dir / 'scene.ply'}")
+    return 0
+
+
 def _overrides(args: argparse.Namespace) -> dict:
     overrides = parse_set_overrides(args.set)
     if args.frames is not None:
@@ -207,6 +265,8 @@ def main(argv: list[str] | None = None) -> int:
 
             print("Score:", describe(evaluate_existing_run(args.output)))
             return 0
+        if args.command == "renovate":
+            return _renovate(args)
         config = load_config(args.preset, _overrides(args))
         if args.command == "config":
             print(

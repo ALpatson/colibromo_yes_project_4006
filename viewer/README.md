@@ -72,6 +72,13 @@ npm run preview  # serve dist/ locally to test it
 clicked. *Tour* is like a hotel/campus 360 tour: no walking, you go from
 viewpoint to viewpoint (glide) and look around freely at each one.
 
+**Before / After** (bottom right, only with a renovated scene, or the **B** key):
+switch between the original room and the renovated one. Open both with
+`?run=runs/<room>&after=runs/<room>/after` (`cpipe ui` → *Open before / after in
+viewer* does it; renovation experiment, see `docs/renovation.md`). The renovated
+scene was trained on the same camera poses, so it shares the room's levelling;
+walk area, hotspots and eye height come from the original scene.
+
 Debug keys: **C** opens the debug panel; **H** adds the current view as a hotspot;
 **K** cycles the spherical-harmonics level 3 → 0 → 1 → 2 (colour check).
 

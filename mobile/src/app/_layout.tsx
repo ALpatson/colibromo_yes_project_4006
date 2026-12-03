@@ -34,6 +34,10 @@ export default function RootLayout() {
         <Stack.Screen name="settings" options={sheet} />
         <Stack.Screen name="new" options={sheet} />
         <Stack.Screen name="scene/[id]" options={{ title: "" }} />
+        <Stack.Screen
+          name="renovate/[id]"
+          options={{ title: "Renovate", headerBackTitle: "Room" }}
+        />
         <Stack.Screen name="capture" options={{ headerShown: false, gestureEnabled: false }} />
         <Stack.Screen name="viewer/[id]" options={{ headerShown: false }} />
       </Stack>

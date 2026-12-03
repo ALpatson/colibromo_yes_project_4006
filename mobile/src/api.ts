@@ -57,10 +57,39 @@ export const LABELS: Label[] = ["bottom", "middle", "up"];
 /** The heights as they stand in the room, for the screens' measuring rule. */
 export const TOP_DOWN: Label[] = ["up", "middle", "bottom"];
 
+/** Style presets of the renovation (D-032); ids as the laptop knows them. */
+export type Style = "japandi" | "scandinavian" | "modern_minimalist";
+
+/**
+ * The room's renovation on the laptop (null until the room is ready). `state`:
+ * null (none yet), previewing (one view being renovated), preview (waiting for
+ * approval), renovating (every view), renovated (then its 3D room is trained:
+ * `training`), failed. `task`: what the laptop is doing for it right now.
+ */
+export type Renovation = {
+  state: "previewing" | "preview" | "renovating" | "renovated" | "failed" | null;
+  name: string | null;
+  style: Style | null;
+  text: string | null;
+  error: string | null;
+  preview_ready: boolean;
+  preview_at: string | null; // changes with every new preview
+  frame_count: number;
+  done: number;
+  total: number | null;
+  kept: number | null;
+  task: "preview" | "renovate" | null;
+  training: {
+    status: string;
+    brush: { step: number; total: number | null } | null;
+  } | null;
+};
+
 export type SceneDetail = Omit<SceneSummary, "videos"> & {
   videos: { name: string; size: number; label: Label | "" }[];
   job: Job;
   afters: After[];
+  renovation: Renovation | null;
 };
 
 export class ApiError extends Error {
@@ -120,6 +149,18 @@ export const api = {
       body: JSON.stringify({ preset: "balanced" }),
     }),
   job: (server: Server, id: string) => request<Job>(server, `/jobs/${encodeURIComponent(id)}/`),
+  /** Renovates one view of the room (Gemini, about 30 s): starts a new renovation. */
+  previewRenovation: (server: Server, id: string, style: Style | null, text: string) =>
+    request<Renovation>(server, `/scenes/${encodeURIComponent(id)}/renovation/preview/`, {
+      method: "POST",
+      body: JSON.stringify({ style, text }),
+    }),
+  /** After an approved preview: every view like it, then the renovated 3D room. */
+  renovateRoom: (server: Server, id: string) =>
+    request<Renovation>(server, `/scenes/${encodeURIComponent(id)}/renovation/`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
   /** The room in the viewer; with `after` (an After's id), that version too, to compare. */
   variant: (server: Server, id: string, after?: string) =>
     request<Variant>(
@@ -143,6 +184,9 @@ export const pictures = {
       server,
       `/scenes/${encodeURIComponent(id)}/afters/${after.split("/").map(encodeURIComponent).join("/")}/preview/`,
     ),
+  /** The renovation's preview, half before, half after; `version` busts the cache. */
+  renovationPreview: (server: Server, id: string, version: string) =>
+    picture(server, `/scenes/${encodeURIComponent(id)}/renovation/preview/?v=${version}`),
 };
 
 export const statusLabel: Record<JobStatus, string> = {

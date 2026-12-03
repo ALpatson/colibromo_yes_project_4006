@@ -2,6 +2,18 @@
 
 One entry per PRD step (newest first). Dates are YYYY-MM-DD.
 
+## 2026-12-03 · Renovation from the app, more accurate (D-032)
+
+- Merged the renovation experiment (`step-3-renovation`, D-031) into the app's branch.
+- Style presets (Japandi, Scandinavian, Modern minimalist) from the team's style tests, with optional extra text: `cpipe renovate --style`, a Style menu in `cpipe ui`, style cards in the app.
+- Every prompt locks the objects, architecture and camera, and keeps walls flat (no panelling).
+- Gemini Flash (`gemini-3.1-flash-image`) for the preview and the frames: it kept the camera view where Pro reframed it (tests on room Fgg).
+- Colour check: frames recoloured unlike their neighbours are dropped with those that moved the view.
+- Fog cleanup of the trained renovated room (transparent and lonely splats), raw file kept.
+- The key is also read as `OPENROUTER_API_KEY`.
+- App: **✦ Renovate** on a ready room (styles, text, preview half before / half after, whole room after a confirmation) and the renovation's progress on the room's screen. Phone API: `renovation/preview/` and `renovation/` routes, `renovation` in the scene.
+- 279 CPU tests (no Google calls). Checked by hand with real Gemini calls on Fgg: previews and single frames. Not yet run: a whole room end to end from the phone.
+
 ## 2026-11-24 · Step 6 (start): mobile app against the laptop
 
 - `mobile/`: Expo SDK 58 app (Expo Router, runs in Expo Go): the laptop's rooms with their status, the laptop connection (address + pairing code), and the 3D room in a full-screen WebView with loading progress.
@@ -13,6 +25,13 @@ One entry per PRD step (newest first). Dates are YYYY-MM-DD.
 ## 2026-10-28 · Step 1: coordinate check fix
 
 - Fix (D-024): the coordinate check compares COLMAP's points with every splat instead of a 50,000-splat sample, which failed a correct splat of a large room (MeetingRoom3 on Colab, 2.9M splats: 0.0165 sampled, 0.0050 with all). The 0.015 limit is unchanged.
+
+## 2026-10-29 · Renovation experiment (early, outside the Stage 1 steps)
+
+- `cpipe renovate` and card **4. Renovate** in `cpipe ui`: describe a renovation, preview it on one view, then renovate every frame with Google's Gemini image model (the preview is the reference for the others), drop the frames whose view changed, and train the renovated scene on the same camera poses into `runs/<room>/after/` (D-031, `docs/renovation.md`).
+- Viewer: **Before / After** switch (and **B** key) when opened with `?after=runs/<room>/after`; *Open before / after in viewer* in `cpipe ui`.
+- PRD: note in §2.2 that renovation started early as an experiment. `.env.example`: `GEMINI_API_KEY`.
+- 250 CPU tests (fake image editor, no Google calls). Checked by hand: one real preview through `cpipe ui` on Room4. Not yet run through the page end to end: the whole-room renovation and its training.
 
 ## 2026-10-26 · Step 2: quality against training time
 

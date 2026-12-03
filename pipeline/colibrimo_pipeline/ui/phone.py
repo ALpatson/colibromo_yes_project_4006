@@ -17,6 +17,9 @@ Routes::
     GET  /api/v1/scenes/{id}/               scene, its videos, job and afters
     GET  /api/v1/scenes/{id}/thumbnail/     JPEG: a frame of the room
     GET  /api/v1/scenes/{id}/afters/{after}/preview/   JPEG: one view, half before, half after
+    POST /api/v1/scenes/{id}/renovation/preview/  {"style", "text"} -> renovate one view
+    GET  /api/v1/scenes/{id}/renovation/preview/  JPEG: that view, half before, half after
+    POST /api/v1/scenes/{id}/renovation/          every view like the preview, then train
     PUT  /api/v1/scenes/{id}/videos/{file}?label=bottom|middle|up   raw body
     DELETE /api/v1/scenes/{id}/             the room's videos, run, viewer copy, Colab files
     POST /api/v1/scenes/{id}/jobs/          {"preset"} -> start the room's run
@@ -43,6 +46,7 @@ from urllib.parse import unquote, urlparse
 
 from PIL import Image
 
+from colibrimo_pipeline import renovate
 from colibrimo_pipeline.errors import PipelineError
 from colibrimo_pipeline.pipeline import STEP_NAMES
 from colibrimo_pipeline.ui.jobs import (
@@ -57,6 +61,7 @@ from colibrimo_pipeline.ui.jobs import (
     list_videos,
     read_labels,
     read_progress,
+    read_renovation,
     save_upload,
     set_label,
 )
@@ -243,9 +248,8 @@ def room_afters(run_dir: Path) -> list[dict[str, Any]]:
     run_dir = Path(run_dir)
     afters = []
     if (run_dir / "after" / "scene.ply").is_file():
-        text = _read_json(run_dir / "after" / "renovation.json").get("text")
         afters.append(
-            {"id": "after", "name": text or "Renovation", "kind": "renovation"}
+            {"id": "after", "name": renovation_name(run_dir), "kind": "renovation"}
         )
     for folder in sorted((run_dir / "edits").glob("*/scene.ply")):
         name = _read_json(folder.parent / "edit.json").get("name") or folder.parent.name
@@ -263,6 +267,51 @@ def room_afters(run_dir: Path) -> list[dict[str, Any]]:
             else any((run_dir / after["id"] / "before_after").glob("*.jpg"))
         )
     return afters
+
+
+def renovation_name(run_dir: Path) -> str:
+    """'Scandinavian + blue table', 'white walls', or 'Renovation'."""
+    status = _read_json(Path(run_dir) / "after" / "renovation.json")
+    style = renovate.STYLES.get(str(status.get("style")))
+    parts = [p for p in (style, status.get("text")) if p]
+    return " + ".join(parts) or "Renovation"
+
+
+def renovation_summary(runner: Runner, room: str) -> dict[str, Any] | None:
+    """The room's renovation for the app (None until the room is trained):
+    ``state`` previewing | preview | renovating | renovated | failed, frame
+    counts, and ``task`` "preview" or "renovate" while the laptop works on it."""
+    run_dir = runner.run_dir(room)
+    info = read_renovation(run_dir)
+    if info is None:
+        return None
+    training = info["training"]
+    task = runner.task if runner.running and runner.room == room else None
+    if (
+        training is None
+        and task is None
+        and (run_dir / "after" / "scene.ply").is_file()
+    ):
+        training = {"status": "succeeded", "brush": None}  # e.g. trained elsewhere
+    return {
+        "state": info["state"],
+        "name": renovation_name(run_dir) if info["state"] else None,
+        "style": info["style"],
+        "text": info["text"],
+        "error": info["error"],
+        "preview_ready": info["preview_ready"],
+        "preview_at": info["preview_at"],  # changes with every new preview
+        "frame_count": info["frame_count"],
+        "done": info["done"],
+        "total": info["total"],
+        "kept": info["kept"],
+        "task": task,
+        "training": (
+            {"status": training["status"], "brush": training["brush"]}
+            if training
+            else None
+        ),
+    }
 
 
 def delete_room(runner: Runner, viewer_dir: Path | None, room: str) -> None:
@@ -385,6 +434,13 @@ class PhoneHandler(JsonHandler):
                 }:
                     raise NotFound
                 self._picture(after_preview_jpeg(run_dir, after))
+            elif (
+                route
+                and route[0] == "scenes"
+                and route[2:] == ["renovation", "preview"]
+            ):
+                room = self._existing_room(route[1])
+                self._picture(after_preview_jpeg(runner.run_dir(room), "after"))
             elif route and len(route) == 2 and route[0] == "scenes":
                 room = self._existing_room(route[1])
                 labels = read_labels(runner.uploads_dir, room)
@@ -399,6 +455,7 @@ class PhoneHandler(JsonHandler):
                 ]
                 scene["job"] = job_summary(runner, room)
                 scene["afters"] = room_afters(runner.run_dir(room))
+                scene["renovation"] = renovation_summary(runner, room)
                 self._json(scene)
             elif route and len(route) == 2 and route[0] == "jobs":
                 self._json(job_summary(runner, self._existing_room(route[1])))
@@ -460,6 +517,21 @@ class PhoneHandler(JsonHandler):
                     raise UserError(f"Unknown preset '{preset}': use one of {PRESETS}.")
                 runner.start(room, preset)
                 self._json(job_summary(runner, room), HTTPStatus.ACCEPTED)
+            elif route[:1] == ["scenes"] and route[2:] in (
+                ["renovation", "preview"],
+                ["renovation"],
+            ):
+                room = self._existing_room(route[1])
+                if route[-1] == "preview":
+                    runner.renovation_preview(
+                        room,
+                        str(body.get("text", "")),
+                        None,
+                        str(body.get("style") or "") or None,
+                    )
+                else:
+                    runner.renovate(room)
+                self._json(renovation_summary(runner, room), HTTPStatus.ACCEPTED)
             else:
                 raise NotFound
 

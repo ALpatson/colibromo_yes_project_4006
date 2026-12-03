@@ -15,7 +15,10 @@ It prints the laptop's address and the **pairing code** (kept in `data/phone_cod
 | GET | `/api/v1/health/` | same | `{"status": "ok"}`, no code needed |
 | GET | `/api/v1/scenes/` | same | rooms, newest first: `id`, `name`, `videos`, `heights` (labels on the laptop), `status`, `ready` |
 | POST | `/api/v1/scenes/` | same | `{"name"}` → the new scene (201); 400 if the name is taken or invalid |
-| GET | `/api/v1/scenes/{id}/` | same | the scene, its `videos` (`name`, `size`, `label`), `job` and `afters` (renovated versions: `id`, `name`, `kind` "renovation" from `runs/<room>/after/` or "edit" from `runs/<room>/edits/<name>/`) |
+| GET | `/api/v1/scenes/{id}/` | same | the scene, its `videos` (`name`, `size`, `label`), `job`, `renovation` (`state` previewing/preview/renovating/renovated/failed, `name`, `done`/`total` views, `task` while the laptop works on it, `training`) and `afters` (renovated versions: `id`, `name`, `kind` "renovation" from `runs/<room>/after/` or "edit" from `runs/<room>/edits/<name>/`) |
+| POST | `/api/v1/scenes/{id}/renovation/preview/` | none yet | `{"style": "japandi"\|"scandinavian"\|"modern_minimalist"\|null, "text"}` → renovates one view with Gemini (202; D-032), replacing the room's renovation; 400 without a style or text, or without a Gemini key |
+| GET | `/api/v1/scenes/{id}/renovation/preview/` | none yet | JPEG (960 px): that view, left half before, right half after; 404 before a preview exists |
+| POST | `/api/v1/scenes/{id}/renovation/` | none yet | after a preview: renovates every view like it, then trains and cleans the renovated room (202); 409 while something runs |
 | GET | `/api/v1/scenes/{id}/thumbnail/` | a thumbnail URL on the scene | JPEG (720 px): the middle frame of the eye-height pass; 404 before frames exist. The list's `thumbnail` says whether there is one |
 | GET | `/api/v1/scenes/{id}/afters/{after}/preview/` | none yet | JPEG (960 px): one view, left half before, right half after (a renovation's frame and preview, or the first `before_after` sheet of a 3D edit); 404 unless `{after}` is one of the scene's afters with `preview` true |
 | DELETE | `/api/v1/scenes/{id}/` | same | deletes the room on the laptop: videos, run folder, viewer copy, Colab files → `{"deleted"}`; 409 while it runs |

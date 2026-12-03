@@ -5,7 +5,10 @@
 - runs: one ``run_pipeline()`` at a time in a background thread, resumable;
 - Colab (D-020): stop a run after COLMAP, zip it for Colab (``data/colab/``),
   import the trained result back after checking it;
-- viewer: copy ``scene.ply`` + ``cameras.json`` into the viewer's ``public/runs/<room>/``.
+- renovation (experiment, D-031): preview one frame from a text, then renovate
+  every frame and train the "after" scene in ``runs/<room>/after/``;
+- viewer: copy ``scene.ply`` + ``cameras.json`` into the viewer's ``public/runs/<room>/``
+  (and ``.../after/`` for the renovated scene).
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from colibrimo_pipeline import colab
+from colibrimo_pipeline import colab, renovate
 from colibrimo_pipeline.check import describe
 from colibrimo_pipeline.config import deep_merge, load_config
 from colibrimo_pipeline.errors import PipelineError, StepError, ToolNotFoundError
@@ -334,6 +337,59 @@ def read_progress(run_dir: Path) -> dict[str, Any] | None:
     }
 
 
+def read_renovation(run_dir: Path) -> dict[str, Any] | None:
+    """Renovation status of a trained room for the page (None: not trained yet)."""
+    progress = read_progress(run_dir)
+    if not progress or progress["status"] != "succeeded":
+        return None
+    try:
+        candidates = renovate.preview_candidates(run_dir)
+        frame_count = len(renovate.training_frames(run_dir))
+    except PipelineError:
+        candidates, frame_count = [], 0
+    status = renovate.read_status(run_dir) or {}
+    frames = status.get("frames", {})
+    after = renovate.after_dir(run_dir)
+    return {
+        "candidates": candidates,
+        "frame_count": frame_count,
+        "text": status.get("text"),
+        "style": status.get("style"),
+        "fog": status.get("fog"),
+        "state": status.get(
+            "state"
+        ),  # previewing, preview, renovating, renovated, failed
+        "error": status.get("error"),
+        "preview_frame": status.get("preview", {}).get("frame"),
+        "preview_at": status.get("preview", {}).get("finished_at"),
+        "preview_ready": (after / renovate.PREVIEW_FILE).is_file(),
+        "done": len(frames),
+        "total": status.get("total"),
+        "kept": status.get("kept"),
+        "rejected": len(status.get("rejected", [])),
+        # The "after" scene's training: same shape as a room's progress.
+        "training": (
+            read_progress(after) if status.get("state") == "renovated" else None
+        ),
+    }
+
+
+def renovation_image(run_dir: Path, which: str, frame: str = "") -> Path:
+    """The preview ('after') or a training frame ('before', by name) for the page."""
+    if which == "after":
+        path = renovate.after_dir(run_dir) / renovate.PREVIEW_FILE
+    elif which == "before":
+        names = {p.name: p for p in renovate.training_frames(run_dir)}
+        if frame not in names:  # only the run's own frames, never another path
+            raise UserError(f"No frame '{frame}' in this run.")
+        path = names[frame]
+    else:
+        raise UserError("Image must be 'before' or 'after'.")
+    if not path.is_file():
+        raise UserError("No such image yet.")
+    return path
+
+
 # ---- runs ----------------------------------------------------------------------------
 
 
@@ -355,11 +411,18 @@ class Runner:
         data_dir: Path,
         overrides: dict[str, Any] | None = None,
         run_fn: Callable[..., Any] = run_pipeline,
+        editor: Callable[[str], renovate.EditFn] | None = None,
     ):
         self.data_dir = Path(data_dir)
         self.overrides = overrides or {}
         self.run_fn = run_fn
+        # Makes the image editor for a renovation from a model id (Gemini; reads
+        # the API key).
+        self.editor = editor or (
+            lambda model: renovate.gemini_editor(renovate.read_api_key(), model)
+        )
         self.room: str | None = None
+        self.task: str | None = None  # "run", "preview" or "renovate"
         self.errors: dict[str, str] = {}  # room -> error not recorded in a manifest
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
@@ -411,17 +474,19 @@ class Runner:
             overrides = deep_merge(overrides, {"poses": {"allow_partial": True}})
         config = load_config(preset, overrides)  # ConfigError if --set is wrong
         force = not resume and self.inputs_changed(room, videos)
+        self._launch(room, "run", self._run, room, videos, config, force, until)
 
+    def _launch(self, room: str, task: str, target: Callable[..., None], *args) -> None:
+        """Start ``target(*args)`` in the background thread (one job at a time)."""
         with self._lock:
             if self.running:
                 raise Busy(
                     f"'{self.room}' is still running; wait until it has finished."
                 )
             self.room = room
+            self.task = task
             self.errors.pop(room, None)
-            self._thread = threading.Thread(
-                target=self._run, args=(room, videos, config, force, until), daemon=True
-            )
+            self._thread = threading.Thread(target=target, args=args, daemon=True)
             self._thread.start()
 
     def resume(
@@ -470,6 +535,83 @@ class Runner:
             pass  # recorded in manifest.json (status, failing step, message)
         except Exception as exc:  # e.g. a tool not found before any step started
             self.errors[room] = str(exc)
+
+    # ---- renovation (experiment, D-031) ----
+
+    def _renovatable(self, room: str) -> Path:
+        room = clean_room_name(room)
+        self._not_running(room)
+        progress = read_progress(self.run_dir(room))
+        if not progress or progress["status"] != "succeeded":
+            raise UserError(
+                "Train the room first: the renovation starts from its frames."
+            )
+        return self.run_dir(room)
+
+    def renovation_preview(
+        self,
+        room: str,
+        text: str,
+        frame: str | None = None,
+        style: str | None = None,
+    ) -> None:
+        """Renovate one frame from a style and/or ``text`` (about 30 s); starts a
+        new renovation."""
+        run_dir = self._renovatable(room)
+        if style and style not in renovate.STYLES:
+            raise UserError(f"Unknown style '{style}'.")
+        # RenovationError now (no API key), not in the thread.
+        edit = self.editor(renovate.PREVIEW_MODEL)
+        self._launch(
+            clean_room_name(room),
+            "preview",
+            self._preview,
+            run_dir,
+            text,
+            edit,
+            frame,
+            style,
+        )
+
+    def _preview(
+        self, run_dir: Path, text: str, edit, frame: str | None, style: str | None
+    ) -> None:
+        try:
+            renovate.make_preview(run_dir, text, edit, frame, style)
+        except Exception as exc:
+            renovate.record_failure(run_dir, str(exc))
+
+    def renovate(self, room: str) -> None:
+        """After an approved preview: renovate every frame, then train the "after"
+        scene with the room's preset and the UI's settings. Resumable."""
+        run_dir = self._renovatable(room)
+        if (
+            not (renovate.read_status(run_dir) or {})
+            .get("preview", {})
+            .get("finished_at")
+        ):
+            raise UserError("Make a preview first.")
+        preset = (read_manifest(run_dir) or {}).get("config", {}).get("preset")
+        config = load_config(
+            preset if preset in PRESETS else "balanced", self.overrides
+        )
+        edit = self.editor(renovate.FRAME_MODEL)
+        self._launch(
+            clean_room_name(room), "renovate", self._renovate, run_dir, edit, config
+        )
+
+    def _renovate(self, run_dir: Path, edit, config) -> None:
+        try:
+            # Same minimum as for COLMAP: fewer frames cannot make a usable room.
+            renovate.renovate_frames(
+                run_dir, edit, min_frames=config.poses.min_registered_frames
+            )
+            self.run_fn(None, renovate.after_dir(run_dir), config, from_step="train")
+            renovate.clean_fog(run_dir)
+        except StepError:
+            pass  # training failed: recorded in the after run's manifest.json
+        except Exception as exc:
+            renovate.record_failure(run_dir, str(exc))
 
     def wait(self, timeout: float | None = None) -> None:
         """Wait for the current run (tests)."""
@@ -579,21 +721,34 @@ def default_viewer_dir() -> Path | None:
     return None
 
 
-def copy_to_viewer(run_dir: Path, viewer_dir: Path, room: str) -> str:
-    """Copy scene.ply + cameras.json to <viewer>/public/runs/<room>/; return the viewer URL."""
+def copy_to_viewer(
+    run_dir: Path, viewer_dir: Path, room: str, after: bool = False
+) -> str:
+    """Copy scene.ply + cameras.json to <viewer>/public/runs/<room>/; return the viewer URL.
+
+    ``after``: also copy the renovated scene to ``.../<room>/after/`` and open the
+    viewer with both (it switches between Before and After).
+    """
     room = clean_room_name(room)
-    files = [Path(run_dir) / "scene.ply", Path(run_dir) / "cameras.json"]
-    missing = [f.name for f in files if not f.is_file()]
-    if missing:
-        raise UserError(f"The run has no {' or '.join(missing)} yet.")
+    sources = [Path(run_dir)] + ([renovate.after_dir(run_dir)] if after else [])
+    for source in sources:
+        missing = [
+            n for n in ("scene.ply", "cameras.json") if not (source / n).is_file()
+        ]
+        if missing:
+            what = "renovated scene" if source != Path(run_dir) else "run"
+            raise UserError(f"The {what} has no {' or '.join(missing)} yet.")
     public = Path(viewer_dir) / "public"
     if not public.is_dir():
         raise UserError(f"No viewer at {viewer_dir} (no public/ folder).")
     target = public / "runs" / room
-    target.mkdir(parents=True, exist_ok=True)
-    for f in files:
-        shutil.copy2(f, target / f.name)
-    return f"{VIEWER_URL}?run=runs/{room}"
+    folders = [target] + ([target / renovate.AFTER_DIR] if after else [])
+    for source, folder in zip(sources, folders, strict=True):
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in ("scene.ply", "cameras.json"):
+            shutil.copy2(source / name, folder / name)
+    url = f"{VIEWER_URL}?run=runs/{room}"
+    return url + f"&after=runs/{room}/{renovate.AFTER_DIR}" if after else url
 
 
 def viewer_running(url: str = VIEWER_URL) -> bool:
